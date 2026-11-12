@@ -218,3 +218,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Knowledge base raw data
+data/raw/*
+!data/raw/.gitkeep
+
+# OS
+.DS_Store
