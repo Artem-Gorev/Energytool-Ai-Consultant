@@ -1,0 +1,13 @@
+# ============================================================
+# services/rag.py
+# ============================================================
+from typing import Tuple
+from api.llm_client import LLMClient
+
+
+class RAGService:
+    def __init__(self, llm_client: LLMClient, index_path: str) -> None: ...
+
+    def _hybrid_search(self, query: str, top_k: int = 10) -> list[dict]: ...
+    def _rerank(self, query: str, chunks: list[dict], top_n: int = 3) -> list[dict]: ...
+    def retrieve(self, query: str) -> Tuple[list[dict], float]: ...
