@@ -18,6 +18,10 @@ STOPWORDS = {
 }
 
 
+def format_passage(chunk: dict) -> str:
+    return f"{chunk['heading'] or chunk['title']}\n{chunk['text']}"
+
+
 def _stem(word: str) -> str:
     if len(word) < 6:
         return word
@@ -64,8 +68,9 @@ class HybridRetriever:
         chunks_path: str | Path = "data/processed/chunks.json",
         embedding_model: str | None = None,
         encode_query: Callable[[str], np.ndarray] | None = None,
-        reranker: Callable[[str, list[str]], list[float]] | None = None,
+        reranker: Callable[[str, list[str]], list[float] | None] | None = None,
         rerank_threshold: float | None = None,
+        rerank_top_n: int | None = None,
         cache_size: int = 256,
     ):
         self.index_dir = Path(index_dir)
@@ -75,6 +80,7 @@ class HybridRetriever:
         self.bm25 = BM25([f"{c['title']} {c['heading']} {c['text']}" for c in self.chunks])
         self.reranker = reranker
         self.rerank_threshold = rerank_threshold
+        self.rerank_top_n = rerank_top_n
         self.cache_size = cache_size
         self._query_cache: OrderedDict[str, object] = OrderedDict()
         self.encode_query = encode_query
@@ -100,7 +106,9 @@ class HybridRetriever:
 
     def search(self, query: str, *, limit: int = 4, candidates: int = 12) -> dict:
         if not query.strip():
-            return {"documents": [], "confidence_score": None, "low_confidence": True, "retrieval_mode": "empty"}
+            return {"documents": [], "confidence_score": None, "low_confidence": True, "retrieval_mode": "empty", "rerank_status": "skipped"}
+        if self.reranker and self.rerank_top_n:
+            candidates = max(candidates, self.rerank_top_n)
         bm25 = self.bm25.search(query, candidates)
         dense: list[tuple[int, float]] = []
         if self._matrix is not None:
@@ -114,12 +122,16 @@ class HybridRetriever:
                 fused[index] = fused.get(index, 0.0) + 1.0 / (60 + rank)
         ranked = sorted(fused, key=lambda i: fused[i], reverse=True)[:candidates]
         rerank_scores: dict[int, float] = {}
+        rerank_status = "skipped"
         if self.reranker and ranked:
-            values = self.reranker(query, [self.chunks[i]["text"] for i in ranked])
-            if len(values) != len(ranked):
-                raise ValueError("Reranker returned a different number of scores")
-            rerank_scores = dict(zip(ranked, map(float, values)))
-            ranked.sort(key=lambda i: rerank_scores[i], reverse=True)
+            selected = ranked[:self.rerank_top_n]
+            values = self.reranker(query, [format_passage(self.chunks[i]) for i in selected])
+            if values is None:
+                rerank_status = "fallback"
+            else:
+                rerank_scores = dict(zip(selected, map(float, values), strict=True))
+                ranked = sorted(selected, key=rerank_scores.__getitem__, reverse=True)
+                rerank_status = "applied"
 
         documents = []
         seen = set()
@@ -139,4 +151,5 @@ class HybridRetriever:
             "confidence_score": confidence,
             "low_confidence": low,
             "retrieval_mode": "hybrid" if dense else "bm25",
+            "rerank_status": rerank_status,
         }

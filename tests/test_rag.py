@@ -84,6 +84,22 @@ class PortablePipelineTests(unittest.TestCase):
             result = HybridRetriever(Path(temporary) / "index", chunks_path=processed).search("СНТ показания приборов")
             self.assertEqual(result["documents"][0]["source"], "20-products/22-askue.md")
 
+            calls = []
+
+            def rerank(query, passages):
+                calls.extend(passages)
+                return [0.2] * len(passages)
+
+            retriever = HybridRetriever(
+                Path(temporary) / "index",
+                chunks_path=processed,
+                reranker=rerank,
+                rerank_threshold=0.5,
+            )
+            result = retriever.search("СНТ показания приборов")
+            self.assertEqual(calls, [f"{chunks[0]['heading']}\n{chunks[0]['text']}"])
+            self.assertTrue(result["low_confidence"])
+
 
 if __name__ == "__main__":
     unittest.main()

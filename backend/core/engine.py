@@ -46,7 +46,7 @@ class CoreEngine:
             return {
                 "reply_text": reply,
                 "word_count": len(reply.split()),
-                "debug_info": {"total_latency_ms": round((time.perf_counter() - started) * 1000), "retrieval_latency_ms": 0, "llm_latency_ms": 0, "rewritten_query": query, "confidence_score": None, "low_confidence": True, "retrieval_mode": "out_of_scope", "retrieved_documents": []},
+                "debug_info": {"total_latency_ms": round((time.perf_counter() - started) * 1000), "retrieval_latency_ms": 0, "llm_latency_ms": 0, "rewritten_query": query, "confidence_score": None, "low_confidence": True, "retrieval_mode": "out_of_scope", "rerank_status": "skipped", "retrieved_documents": []},
             }
         found = self.retriever.search(query, limit=top_k, candidates=max(12, top_k))
         retrieval_ms = round((time.perf_counter() - started) * 1000)
@@ -77,6 +77,7 @@ class CoreEngine:
                 "confidence_score": found["confidence_score"],
                 "low_confidence": found["low_confidence"],
                 "retrieval_mode": found["retrieval_mode"],
+                "rerank_status": found["rerank_status"],
                 "retrieved_documents": found["documents"],
             },
         }

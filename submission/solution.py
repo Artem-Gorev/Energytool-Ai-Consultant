@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import os
 import re
 import sys
@@ -49,6 +50,21 @@ class Submission:
         self.embedding_model = os.getenv("EMB_MODEL") or "BAAI/bge-m3"
         self.top_k = max(1, int(os.getenv("TOP_K") or 4))
         self.workers = min(8, max(1, int(os.getenv("MAX_WORKERS") or 1)))
+        self.reranker_model = (os.getenv("RERANKER_MODEL") or "").strip()
+        self.reranker_top_n = max(1, int(os.getenv("RERANKER_TOP_N") or 12))
+        threshold = os.getenv("RERANK_THRESHOLD")
+        self.rerank_threshold = float(threshold) if threshold else None
+        if self.rerank_threshold is not None and not math.isfinite(self.rerank_threshold):
+            raise ValueError("RERANK_THRESHOLD must be finite")
+
+    def _rerank(self, query: str, documents: list[str]) -> list[float] | None:
+        try:
+            return self.proxy.rerank(self.reranker_model, query, documents)
+        except urllib.error.HTTPError as error:
+            print(f"Reranker HTTP {error.code}; keeping retrieval order.", file=sys.stderr)
+        except (urllib.error.URLError, TimeoutError, ValueError):
+            print("Reranker unavailable; keeping retrieval order.", file=sys.stderr)
+        return None
 
     def _load_chunks(self, workspace: Path) -> dict:
         source = workspace / "knowledge-base"
@@ -113,6 +129,9 @@ class Submission:
                 chunks_path=chunks_path,
                 embedding_model=self.embedding_model,
                 encode_query=self._encode_query,
+                reranker=self._rerank if self.reranker_model else None,
+                rerank_top_n=self.reranker_top_n,
+                rerank_threshold=self.rerank_threshold,
                 cache_size=0 if self.workers > 1 else 256,
             )
             engine = CoreEngine(retriever, self.proxy.generate)
