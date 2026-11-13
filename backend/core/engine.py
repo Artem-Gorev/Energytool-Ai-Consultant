@@ -9,6 +9,13 @@ from backend.core.proxy import ModelProxy
 from backend.rag.retriever import HybridRetriever
 
 TECHNICAL_SETUP = re.compile(r"(как\s+)?(настроить|прошить|распиновать|подключить\s+провод|схема\s+подключения|инструкция\s+по\s+монтажу)", re.IGNORECASE)
+FOLLOW_UP = re.compile(
+    r"^(?:а\s+)?(?:сколько\s+(?:это\s+)?стоит|какой\s+ориентир|"
+    r"можно\s+(?:ли\s+)?(?:сначала\s+попробовать|напрямую)|"
+    r"(?:газ|вода|тепло)\s+поддерживается)\s*[?!.]*$",
+    re.IGNORECASE,
+)
+CONTEXT_REFERENCE = re.compile(r"\b(?:это|этого|этому|этом|этот|эта|эту|эти|такой|такая|такую)\b", re.IGNORECASE)
 
 
 def openai_compatible_generate(messages: list[dict]) -> str:
@@ -20,7 +27,7 @@ def query_from_history(messages: list[dict]) -> str:
     if not users:
         return ""
     latest = users[-1]
-    if len(latest.split()) <= 8 and len(users) > 1:
+    if len(users) > 1 and (FOLLOW_UP.fullmatch(latest.strip()) or CONTEXT_REFERENCE.search(latest)):
         return f"{users[-2]}\n{latest}"
     return latest
 

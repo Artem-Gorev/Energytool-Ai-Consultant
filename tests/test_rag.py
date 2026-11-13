@@ -3,12 +3,36 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from backend.core.engine import CoreEngine
+from backend.core.engine import CoreEngine, query_from_history
 from backend.rag.chunker import build_chunks, corpus_hash
 from backend.rag.retriever import HybridRetriever
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+class DialogueQueryTests(unittest.TestCase):
+    def setUp(self):
+        self.previous = "Подбираем солнечную станцию для склада."
+        self.history = [
+            {"role": "user", "content": self.previous},
+            {"role": "assistant", "content": "Уточните, что вас интересует."},
+        ]
+
+    def test_short_follow_up_uses_previous_topic(self):
+        question = "А сколько это стоит?"
+        self.assertEqual(
+            query_from_history([*self.history, {"role": "user", "content": question}]),
+            f"{self.previous}\n{question}",
+        )
+
+    def test_short_new_topic_uses_only_current_question(self):
+        for question in ("Что такое ОРЭМ?", "А что такое ОРЭМ?", "Какой лимит запросов к API в секунду?"):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    query_from_history([*self.history, {"role": "user", "content": question}]),
+                    question,
+                )
 
 
 class KnowledgeBaseTests(unittest.TestCase):
