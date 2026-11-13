@@ -9,8 +9,6 @@ from typing import Callable
 
 import numpy as np
 
-from backend.rag.embeddings import BgeEmbedder
-
 TOKEN = re.compile(r"[а-яёa-z0-9]+", re.IGNORECASE)
 STOPWORDS = {
     "а", "в", "во", "вы", "где", "да", "для", "до", "его", "ее", "есть", "за", "и", "из",
@@ -65,6 +63,7 @@ class HybridRetriever:
         *,
         chunks_path: str | Path = "data/processed/chunks.json",
         embedding_model: str | None = None,
+        encode_query: Callable[[str], np.ndarray] | None = None,
         reranker: Callable[[str, list[str]], list[float]] | None = None,
         rerank_threshold: float | None = None,
         cache_size: int = 256,
@@ -78,23 +77,22 @@ class HybridRetriever:
         self.rerank_threshold = rerank_threshold
         self.cache_size = cache_size
         self._query_cache: OrderedDict[str, object] = OrderedDict()
-        self._embedder = None
+        self.encode_query = encode_query
         self._matrix = None
         matrix_file = self.index_dir / "bge-m3.npy"
         if matrix_file.exists():
-            if not embedding_model:
-                raise ValueError("Dense index exists; pass embedding_model='BAAI/bge-m3' for query encoding")
+            if not embedding_model or encode_query is None:
+                raise ValueError("Dense search requires an embedding model and a query encoder")
             self._matrix = np.load(matrix_file)
             meta = json.loads((self.index_dir / "dense-meta.json").read_text(encoding="utf-8"))
             if meta["corpus_hash"] != self.corpus_hash or meta["model"] != embedding_model or len(self._matrix) != len(self.chunks):
                 raise ValueError("Dense index does not match corpus or embedding model")
-            self._embedder = BgeEmbedder(embedding_model)
 
     def _encode_query(self, query: str):
         if query in self._query_cache:
             self._query_cache.move_to_end(query)
             return self._query_cache[query]
-        vector = self._embedder.encode([query])[0]
+        vector = self.encode_query(query)
         self._query_cache[query] = vector
         if len(self._query_cache) > self.cache_size:
             self._query_cache.popitem(last=False)

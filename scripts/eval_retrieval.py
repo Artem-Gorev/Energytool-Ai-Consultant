@@ -6,6 +6,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
 from backend.core.engine import query_from_history
+from backend.rag.embeddings import BgeEmbedder
 from backend.rag.retriever import HybridRetriever
 
 
@@ -76,7 +77,13 @@ def main() -> None:
     if args.top_k < 1:
         parser.error("--top-k must be positive")
     dense = (args.index_dir / "bge-m3.npy").exists()
-    retriever = HybridRetriever(args.index_dir, chunks_path=args.chunks, embedding_model="BAAI/bge-m3" if dense else None)
+    embedder = BgeEmbedder() if dense else None
+    retriever = HybridRetriever(
+        args.index_dir,
+        chunks_path=args.chunks,
+        embedding_model="BAAI/bge-m3" if dense else None,
+        encode_query=(lambda query: embedder.encode([query])[0]) if dense else None,
+    )
     print(f"Mode: {'hybrid' if dense else 'bm25'}")
     RetrievalEvaluator(retriever, args.top_k).run(args.cases)
 
