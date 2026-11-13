@@ -2,8 +2,8 @@ from sentence_transformers import CrossEncoder
 
 
 class QwenReranker:
-    def __init__(self, model: str = "Qwen/Qwen3-Reranker-8B"):
-        self.encoder = CrossEncoder(model)
+    def __init__(self, model: str = "Qwen/Qwen3-Reranker-8B", *, device: str | None = None):
+        self.encoder = CrossEncoder(model, device=device)
 
     def __call__(self, query: str, texts: list[str]) -> list[float]:
         pairs = [(query, text) for text in texts]

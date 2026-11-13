@@ -51,7 +51,8 @@ class RetrievalEvaluator:
                     refusals += refused
                     status = "REFUSAL" if refused else "FALSE_ACCEPT"
                     details = "no supporting chunk expected"
-                print(f"{status} {case['id']} [{case['category']}] {question} | {details} | found={found}")
+                category = case.get("category", "answerable" if expected else "unanswerable")
+                print(f"{status} {case['id']} [{category}] {question} | {details} | found={found}")
 
         if answerable:
             print(f"Hit@{self.top_k} (answerable): {hits}/{answerable} = {hits / answerable:.1%}")
