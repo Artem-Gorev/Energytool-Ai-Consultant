@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import re
 import time
 from typing import Callable
@@ -8,7 +9,8 @@ from backend.agent.prompts import SYSTEM_PROMPT
 from backend.core.proxy import ModelProxy
 from backend.rag.retriever import HybridRetriever
 
-TECHNICAL_SETUP = re.compile(r"(как\s+)?(настроить|прошить|распиновать|подключить\s+провод|схема\s+подключения|инструкция\s+по\s+монтажу)", re.IGNORECASE)
+TECHNICAL_SETUP = re.compile(
+    r"(как\s+)?(настроить|прошить|распиновать|подключить\s+провод|схема\s+подключения|инструкция\s+по\s+монтажу)", re.IGNORECASE)
 FOLLOW_UP = re.compile(
     r"^(?:а\s+)?(?:сколько\s+(?:это\s+)?стоит|какой\s+ориентир|"
     r"можно\s+(?:ли\s+)?(?:сначала\s+попробовать|напрямую)|"
@@ -19,10 +21,12 @@ CONTEXT_REFERENCE = re.compile(r"\b(?:это|этого|этому|этом|эт
 
 
 def openai_compatible_generate(messages: list[dict]) -> str:
+    logging.getLogger(__name__).debug("[ENGINE]: openai_compatible_generate")
     return ModelProxy().generate(messages)
 
 
 def query_from_history(messages: list[dict]) -> str:
+    logging.getLogger(__name__).debug("[ENGINE]: query_from_history")
     users = [str(item.get("content", "")) for item in messages if item.get("role") == "user"]
     if not users:
         return ""
@@ -33,11 +37,14 @@ def query_from_history(messages: list[dict]) -> str:
 
 
 class CoreEngine:
-    def __init__(self, retriever: HybridRetriever, generate: Callable[[list[dict]], str] = openai_compatible_generate):
+    def __init__(self, retriever: HybridRetriever, generate: Callable[[list[dict]], str] = openai_compatible_generate, logger: logging.Logger | None = None):
+        self.logger = logger or logging.getLogger(__name__)
+        self.logger.debug("[ENGINE]: CoreEngine.__init__")
         self.retriever = retriever
         self.generate = generate
 
     def answer(self, messages: list[dict], *, top_k: int = 4) -> dict:
+        self.logger.debug("[ENGINE]: CoreEngine.answer")
         started = time.perf_counter()
         query = query_from_history(messages)
         latest_user = next((str(m.get("content", "")) for m in reversed(messages) if m.get("role") == "user"), "")
@@ -60,7 +67,10 @@ class CoreEngine:
             )
             prompt = [
                 {"role": "system", "content": SYSTEM_PROMPT},
-                *[{"role": m["role"], "content": str(m["content"])} for m in messages if m.get("role") in {"user", "assistant"} and "content" in m],
+                *[
+                    {"role": m["role"], "content": str(m["content"])}
+                    for m in messages if m.get("role") in {"user", "assistant"} and "content" in m
+                ],
                 {"role": "system", "content": f"Фрагменты базы знаний для ответа на последний вопрос:\n{context}"},
             ]
             llm_start = time.perf_counter()

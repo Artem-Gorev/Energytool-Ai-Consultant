@@ -14,6 +14,7 @@ SUMMARY_FIELDS = {"need", "details", "recommendations", "open_questions"}
 
 
 def merge_contacts(fields: dict[str, object], user_text: str, draft: Contacts) -> Contacts:
+    logging.getLogger(__name__).debug("[LEAD]: merge_contacts")
     values = {}
     for name in ("phone", "fio", "company"):
         candidate = fields[name]
@@ -36,6 +37,7 @@ def merge_contacts(fields: dict[str, object], user_text: str, draft: Contacts) -
 def build_lead(
     llm: LLM, turn: TurnInput, contacts: Contacts, logger: logging.Logger
 ) -> LeadCard:
+    logging.getLogger(__name__).debug("[LEAD]: build_lead")
     consultation = turn.state.consultation
     try:
         payload = {
@@ -52,7 +54,7 @@ def build_lead(
             open_questions=_text_items(result["open_questions"]),
         )
     except (ValueError, RuntimeError, OSError) as exc:
-        logger.warning("Lead summary failed (%s)", type(exc).__name__)
+        logger.warning("[LEAD]: Summary failed (%s)", type(exc).__name__)
         summary = _fallback_summary(consultation)
 
     identity = json.dumps([turn.session_id, turn.turn_id], ensure_ascii=False)
@@ -60,12 +62,14 @@ def build_lead(
 
 
 def _text_items(value: object) -> tuple[str, ...]:
+    logging.getLogger(__name__).debug("[LEAD]: _text_items")
     if not isinstance(value, list):
         raise InvalidModelOutput("expected_text_list")
     return tuple(required_text(item) for item in value)
 
 
 def _fallback_summary(consultation: Consultation | None) -> LeadSummary:
+    logging.getLogger(__name__).debug("[LEAD]: _fallback_summary")
     if consultation is None:
         return LeadSummary("Запрос на связь с менеджером", (), (), ("Уточнить задачу клиента.",))
     recommendations = (consultation.recommendation,) if consultation.recommendation else ()

@@ -3,6 +3,7 @@ import json
 import math
 from pathlib import Path
 from typing import Callable
+import logging
 
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -24,12 +25,15 @@ HARD_PAIRS = {
 
 
 class LocalGenerator:
-    def __init__(self, model: str, device: str):
+    def __init__(self, model: str, device: str, logger: logging.Logger | None = None):
+        self.logger = logger or logging.getLogger(__name__)
+        self.logger.debug("[EVAL]: LocalGenerator initialized")
         self.tokenizer = AutoTokenizer.from_pretrained(model)
         self.model = AutoModelForCausalLM.from_pretrained(model, dtype=torch.float32).to(device).eval()
 
     @torch.inference_mode()
     def __call__(self, messages: list[dict]) -> str:
+        self.logger.debug("[EVAL]: __call__")
         inputs = self.tokenizer.apply_chat_template(
             messages, add_generation_prompt=True, return_tensors="pt", return_dict=True,
         ).to(self.model.device)
@@ -38,16 +42,20 @@ class LocalGenerator:
 
 
 def load_cases(path: Path) -> list[dict]:
+    logging.getLogger(__name__).debug("[EVAL]: load_cases")
     with path.open(encoding="utf-8") as stream:
         return [json.loads(line) for line in stream if line.strip()]
 
 
 def messages_for(case: dict) -> list[dict]:
+    logging.getLogger(__name__).debug("[EVAL]: messages_for")
     return [*case.get("history", []), {"role": "user", "content": case["question"]}]
 
 
 class RagEvaluator:
-    def __init__(self, cases: list[dict], holdout: list[dict]):
+    def __init__(self, cases: list[dict], holdout: list[dict], logger: logging.Logger | None = None):
+        self.logger = logger or logging.getLogger(__name__)
+        self.logger.debug("[EVAL]: RagEvaluator initialized")
         self.cases = cases
         self.holdout = holdout
         embedder = BgeEmbedder()
@@ -61,6 +69,7 @@ class RagEvaluator:
         )
 
     def answers(self, generate: Callable[[list[dict]], str]) -> None:
+        self.logger.debug("[EVAL]: answers")
         engine = CoreEngine(self.retriever, generate)
         for case in self.cases:
             if case["expected_doc_ids"]:
@@ -78,6 +87,7 @@ class RagEvaluator:
             }, ensure_ascii=False), flush=True)
 
     def rerank(self, reranker: Callable[[str, list[str]], list[float]]) -> None:
+        self.logger.debug("[EVAL]: rerank")
         chunks = {chunk["doc_id"]: chunk for chunk in self.retriever.chunks}
         cases = {case["id"]: case for case in self.cases}
         for case_id, ids in HARD_PAIRS.items():
@@ -99,6 +109,7 @@ class RagEvaluator:
         self.report("holdout", self.score(self.holdout), threshold)
 
     def score(self, cases: list[dict]) -> list[dict]:
+        self.logger.debug("[EVAL]: score")
         rows = []
         for case in cases:
             result = self.retriever.search(query_from_history(messages_for(case)))
@@ -116,6 +127,7 @@ class RagEvaluator:
 
     @staticmethod
     def errors(rows: list[dict], threshold: float) -> tuple[int, int]:
+        logging.getLogger(__name__).debug("[EVAL]: errors")
         unsupported_accepts = false_refusals = 0
         for row in rows:
             accepted = row["score"] is not None and row["score"] >= threshold
@@ -124,11 +136,13 @@ class RagEvaluator:
         return unsupported_accepts, false_refusals
 
     def report(self, name: str, rows: list[dict], threshold: float) -> None:
+        self.logger.debug("[EVAL]: report")
         unsupported, refused = self.errors(rows, threshold)
         print(f"{name}: {len(rows)} cases, unsupported accepts={unsupported}, false refusals={refused}", flush=True)
 
 
 def main() -> None:
+    logging.getLogger(__name__).debug("[EVAL]: main")
     parser = argparse.ArgumentParser()
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--answers", action="store_true")

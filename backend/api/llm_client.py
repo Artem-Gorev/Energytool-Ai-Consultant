@@ -3,7 +3,6 @@ from typing import Optional
 
 
 class LLMClient(ABC):
-    """Абстрактный интерфейс для любой LLM"""
 
     @abstractmethod
     def generate(
@@ -12,8 +11,4 @@ class LLMClient(ABC):
             user_prompt: str,
             history: Optional[list[dict]] = None
     ) -> str:
-        """
-        Генерирует ответ на основе системного промпта, вопроса пользователя и истории.
-        Возвращает строку (текст ответа или JSON).
-        """
         pass

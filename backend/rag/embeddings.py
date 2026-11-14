@@ -1,20 +1,24 @@
 from __future__ import annotations
 
+import logging
+from importlib import import_module
 import argparse
 import json
 from pathlib import Path
 
 import numpy as np
-from sentence_transformers import SentenceTransformer
 
 
 class BgeEmbedder:
-    def __init__(self, model: str = "BAAI/bge-m3"):
-        self.model = SentenceTransformer(model)
+    def __init__(self, model: str = "BAAI/bge-m3", logger: logging.Logger | None = None):
+        self.logger = logger or logging.getLogger(__name__)
+        self.logger.debug("[EMBEDDINGS]: BgeEmbedder.__init__")
+        self.model = import_module("sentence_transformers").SentenceTransformer(model)
 
     def encode(
         self, texts: list[str], *, batch_size: int = 16, show_progress_bar: bool = False
     ):
+        self.logger.debug("[EMBEDDINGS]: BgeEmbedder.encode")
         return self.model.encode(
             texts,
             batch_size=batch_size,
@@ -24,6 +28,7 @@ class BgeEmbedder:
 
 
 def main() -> None:
+    logging.getLogger(__name__).debug("[EMBEDDINGS]: main")
     parser = argparse.ArgumentParser(description="Build the BGE-M3 index")
     parser.add_argument("--index-dir", type=Path, default=Path("data/index"))
     parser.add_argument("--chunks", type=Path, default=Path("data/processed/chunks.json"))

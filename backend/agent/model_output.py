@@ -1,3 +1,4 @@
+import logging
 import json
 import re
 from typing import Protocol
@@ -20,13 +21,14 @@ class ProviderMessage(Protocol):
 
 
 def final_content(message: ProviderMessage) -> str:
-    """Read the provider's final content without accessing its reasoning fields."""
+    logging.getLogger(__name__).debug("[MODEL_OUTPUT]: final_content")
     if not isinstance(message.content, str) or not message.content.strip():
         raise InvalidModelOutput("missing_content")
     return message.content
 
 
 def normalize_content(raw: str) -> str:
+    logging.getLogger(__name__).debug("[MODEL_OUTPUT]: normalize_content")
     if not isinstance(raw, str):
         raise InvalidModelOutput("missing_content")
 
@@ -43,6 +45,7 @@ def normalize_content(raw: str) -> str:
 
 
 def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    logging.getLogger(__name__).debug("[MODEL_OUTPUT]: _unique_fields")
     fields = dict(pairs)
     if len(fields) != len(pairs):
         raise InvalidModelOutput("duplicate_json_fields")
@@ -50,6 +53,7 @@ def _unique_fields(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 def parse_object(raw: str) -> dict[str, object]:
+    logging.getLogger(__name__).debug("[MODEL_OUTPUT]: parse_object")
     content = normalize_content(raw)
     if fenced := JSON_FENCE.fullmatch(content):
         content = fenced.group(1)
@@ -63,9 +67,10 @@ def parse_object(raw: str) -> dict[str, object]:
 
 
 def required_text(value: object) -> str:
+    logging.getLogger(__name__).debug("[MODEL_OUTPUT]: required_text")
     if not isinstance(value, str) or not value.strip():
         raise InvalidModelOutput("expected_nonempty_text")
-    # JSON can encode tag characters using Unicode escapes.
+
     if THINK_MARKER.search(value):
         raise InvalidModelOutput("unexpected_thinking_tag")
     return value.strip()

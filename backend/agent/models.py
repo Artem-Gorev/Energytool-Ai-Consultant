@@ -14,7 +14,7 @@ class KnowledgeChunk(TypedDict):
 
 
 class DependencyError(RuntimeError):
-    """The model or knowledge search could not complete the request."""
+    pass
 
 
 class LLM(Protocol):
@@ -91,5 +91,4 @@ class TurnResult:
 
     @property
     def word_count(self) -> int:
-        """Count words in the client-facing text, excluding model metadata."""
         return len(self.text.split())

@@ -1,147 +1,94 @@
 import logging
-import os
 from contextlib import asynccontextmanager
-from fastapi import FastAPI, HTTPException
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from fastapi import FastAPI, HTTPException, Request
 from pydantic import BaseModel
-from typing import Optional
 
-# Наши импорты
-from core.config import Config
-from api.db_repository import DBRepository
-from api.qwen_client import QwenClient
-from api.kwl_db_repository import KWLDBRepository
-from rag.rag import RAGService
-from agent.orchestrator import Orchestrator
-
-# Глобальные переменные для доступа к сервисам
-services = {}
-
-# Настройка логирования
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("EnergyBot")
+from backend.agent.orchestrator import Orchestrator
+from backend.api.db_repository import DBRepository
+from backend.core.config import Config
+from backend.core.proxy import ModelProxy
+from backend.core.runtime import ConsultantRuntime
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Инициализация при старте сервера и очистка при выключении"""
-    logger.info("Запуск сервисов ИИ-консультанта...")
-
+    logging.getLogger("uvicorn.error").debug("[API]: lifespan")
+    logging.getLogger("uvicorn.error").info("[API]: Starting Energytool backend")
     config = Config()
-
-    # 1. БД
-    repo = DBRepository(config.DB_PATH)
-
-    # 2. Нейросеть
-    llm = QwenClient()
-
-    # 3. База знаний и RAG
-    kb_path = os.path.join(config.DATA_DIR, "knowledge-base.zip")
-    kwl_repo = KWLDBRepository(kb_path, llm, logger)
-    rag = RAGService(kwl_repo, llm, logger)
-
-    # 4. Оркестратор
-    orchestrator = Orchestrator(
-        llm_client=llm,
-        rag_service=rag,
-        repo=repo,
-        config=config,
-        logger=logger
-    )
-
-    # Сохраняем в глобальный контекст
-    services["repo"] = repo
-    services["orchestrator"] = orchestrator
-
-    yield  # Сервер работает...
-
-    logger.info("Остановка сервисов...")
+    logger = logging.getLogger("uvicorn.error")
+    proxy = ModelProxy(logger=logger)
+    if not all((proxy.base_url, proxy.api_key, proxy.model)):
+        raise RuntimeError("Set the platform's proxy URL, API key, and generation model")
+    with TemporaryDirectory() as directory:
+        engine = ConsultantRuntime(proxy, Path(config.DATA_DIR) / "knowledge-base.zip",
+                                   logger=logger).create_engine(Path(directory))
+        repo = DBRepository(config.DB_PATH, logger=logger)
+        app.state.repo = repo
+        app.state.orchestrator = Orchestrator(engine, repo, config.HISTORY_LIMIT, logger=logger)
+        yield
 
 
 app = FastAPI(title="MTS Energytool AI Consultant", lifespan=lifespan)
 
 
-# === МОДЕЛИ ДАННЫХ ДЛЯ ЗАПРОСОВ ===
-
 class ChatRequest(BaseModel):
-    client_token: str  # Токен браузера (из localStorage)
-    session_id: Optional[str] = None  # Если None, создадим новую
+    client_token: str
+    session_id: str | None = None
     text: str
 
 
 class NewDialogRequest(BaseModel):
     session_id: str
+    client_token: str | None = None
 
-
-# === ЭНДПОИНТЫ ===
 
 @app.post("/api/chat")
-async def chat(request: ChatRequest):
-    repo: DBRepository = services["repo"]
-    orchestrator: Orchestrator = services["orchestrator"]
-
-    # 1. Узнаем или создаем пользователя
-    user_id = repo.get_or_create_user(request.client_token)
-
-    # 2. Если сессии нет, создаем новую
-    session_id = request.session_id
-    if not session_id:
-        session_id = repo.create_session(user_id)
-
-    # 3. Передаем сообщение в Оркестратор
+def chat(body: ChatRequest, request: Request):
+    logging.getLogger("uvicorn.error").debug("[API]: chat")
+    repo = request.app.state.repo
+    user_id = repo.get_or_create_user(body.client_token)
+    session_id = body.session_id or repo.create_session(user_id)
     try:
-        answer = orchestrator.process_user_message(
-            user_text=request.text,
-            session_id=session_id,
-            user_id=user_id
-        )
-        return {"answer": answer, "session_id": session_id}
-    except Exception as e:
-        logger.error(f"Ошибка в чате: {e}")
-        raise HTTPException(status_code=500, detail="Internal Server Error")
+        answer = request.app.state.orchestrator.process_user_message(body.text, session_id, user_id)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    return {"answer": answer, "session_id": session_id}
 
 
 @app.post("/api/new-dialog")
-async def new_dialog(request: NewDialogRequest):
-    orchestrator: Orchestrator = services["orchestrator"]
+def new_dialog(body: NewDialogRequest, request: Request):
+    logging.getLogger("uvicorn.error").debug("[API]: new_dialog")
     try:
-        new_session_id = orchestrator.reset_context(request.session_id)
-        return {"session_id": new_session_id}
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail=str(e))
+        session_id = request.app.state.orchestrator.reset_context(body.session_id, body.client_token)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    return {"session_id": session_id}
 
-
-# === ЭНДПОИНТЫ ДЛЯ АДМИНКИ И ЖЮРИ ===
 
 @app.get("/api/debug/{session_id}")
-async def get_debug_info(session_id: str):
-    """Режим отладки: отдаем всю историю с latency и выжимку"""
-    repo: DBRepository = services["repo"]
-    history = repo.get_full_history(session_id)
+def get_debug_info(session_id: str, request: Request):
+    logging.getLogger("uvicorn.error").debug("[API]: get_debug_info")
+    repo = request.app.state.repo
     owner = repo.get_session_owner(session_id)
-    if not owner:
+    if owner is None:
         raise HTTPException(status_code=404, detail="Session not found")
-    return {
-        "session_id": session_id,
-        "user_id": owner["user_id"],
-        "history": history
-    }
+    return {"session_id": session_id, "user_id": owner["user_id"], "history": repo.get_full_history(session_id)}
 
 
 @app.get("/api/admin/leads")
-async def get_leads():
-    """Список заявок для менеджера"""
-    repo: DBRepository = services["repo"]
-    return repo.get_leads()
+def get_leads(request: Request):
+    logging.getLogger("uvicorn.error").debug("[API]: get_leads")
+    return request.app.state.repo.get_leads()
 
 
 @app.get("/api/admin/user/{user_id}")
-async def get_user_info(user_id: str):
-    """Карточка клиента со всеми его сессиями"""
-    repo: DBRepository = services["repo"]
-    user = repo.get_user(user_id)
-    if not user:
+def get_user_info(user_id: str, request: Request):
+    logging.getLogger("uvicorn.error").debug("[API]: get_user_info")
+    user = request.app.state.repo.get_user(user_id)
+    if user is None:
         raise HTTPException(status_code=404, detail="User not found")
-
-    # В нашем репозитории должен быть метод get_sessions_by_user (мы его обсуждали)
-    # sessions = repo.get_sessions_by_user(user_id)
-    return {"user": user} 
+    user.pop("client_token")
+    return {"user": user}

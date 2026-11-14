@@ -1,107 +1,45 @@
-import json
 import logging
+from threading import Lock
+from time import perf_counter
+from uuid import uuid4
 
-from api.llm_client import LLMClient
-from api.db_repository import DBRepository
-from rag.rag import RAGService
-from core.config import Config
+from backend.agent.engine import ConsultantEngine
+from backend.agent.models import TurnInput
+from backend.api.db_repository import DBRepository
 
-import agent.handlers
-import agent.lead_service
-from agent.base_action_handler import BaseActionHandler
 
 class Orchestrator:
-    def __init__(
-            self,
-            llm_client: LLMClient,
-            rag_service: RAGService,
-            repo: DBRepository,
-            config: Config,
-            logger: logging.Logger
-    ) -> None:
-        self.llm_client = llm_client
-        self.rag_service = rag_service
+    def __init__(self, engine: ConsultantEngine, repo: DBRepository, history_limit: int = 10, logger: logging.Logger | None = None):
+        self.logger = logger or logging.getLogger(__name__)
+        self.logger.debug("[ORCHESTRATOR]: Orchestrator.__init__")
+        self.engine = engine
         self.repo = repo
-        self.config = config
-        self.logger = logger
-
-        # Состояние текущего запроса
-        self.current_query: dict = {}
-        self.session_id: str | None = None
-        self.user_id: str | None = None
+        self.history_limit = history_limit
+        self._locks = tuple(Lock() for _ in range(64))
 
     def process_user_message(self, user_text: str, session_id: str, user_id: str) -> str:
-        """Главная точка входа для веб-слоя и скрипта автотестов"""
-        self.session_id = session_id
-        self.user_id = user_id
+        self.logger.debug("[ORCHESTRATOR]: Orchestrator.process_user_message")
+        with self._locks[hash(session_id) % len(self._locks)]:
+            owner = self.repo.get_session_owner(session_id)
+            if owner is None or owner["user_id"] != user_id:
+                raise LookupError("Session not found")
+            turn = TurnInput(
+                session_id=session_id,
+                turn_id=str(uuid4()),
+                text=user_text,
+                history=tuple(self.repo.get_history(session_id, self.history_limit)),
+                state=self.repo.get_dialog_state(session_id),
+            )
+            started = perf_counter()
+            result = self.engine.process(turn)
+            self.repo.save_turn(session_id, user_id, user_text, result, round((perf_counter() - started) * 1000))
+            return result.text
 
-        # 1. Получаем историю диалога
-        history = self.repo.get_history(session_id, limit=self.config.HISTORY_LIMIT)
-
-        # 2. Отправляем запрос в LLM-Роутер
-        router_prompt = self._build_router_prompt()
-        raw_response = self.llm_client.generate(router_prompt, user_text, history)
-
-        # 3. Парсим JSON
-        self.current_query = self._parse_router_response(raw_response)
-
-        # 4. Сохраняем сообщение пользователя в БД
-        self.repo.add_message(session_id, "user", user_text)
-
-        # 5. Роутинг в нужный хэндлер
-        action = self.current_query.get("action", "clarify")
-        answer = self._dispatch(action)
-
-        # 6. Сохраняем ответ в БД
-        self.repo.add_message(session_id, "assistant", answer)
-
-        return answer
-
-    def reset_context(self, session_id: str) -> str:
-        """Обработка кнопки 'Новый диалог'"""
+    def reset_context(self, session_id: str, client_token: str | None = None) -> str:
+        self.logger.debug("[ORCHESTRATOR]: Orchestrator.reset_context")
         owner = self.repo.get_session_owner(session_id)
-        if not owner:
-            self.logger.error(f"Не найден owner для сессии {session_id}")
-            raise ValueError("Session not found")
-
-        new_session_id = self.repo.create_session(owner["user_id"])
-        self.logger.info(f"Создан новый диалог {new_session_id} для пользователя {owner['user_id']}")
-        return new_session_id
-
-    def _build_router_prompt(self) -> str:
-        return """Ты — маршрутизатор (Router) для ИИ-консультанта МТС Energytool.
-Твоя задача — проанализировать сообщение и вернуть СТРОГО ВАЛИДНЫЙ JSON без текста вокруг.
-
-Доступные действия (action):
-1. "consult" — пользователь задает вопрос по энергетике. Суть вопроса положи в "data": {"question": "..."}.
-2. "clarify" — приветствие или размытый вопрос. Ответ в "reply_text".
-3. "collect_lead" — пользователь диктует свои контакты. Вытащи "fio", "phone", "company" в "data".
-4. "offer_lead" — пользователь согласен оставить заявку (ответил "Да"), но контактов еще нет.
-5. "out_of_scope" — вопрос не про энергетику. Ответ в "reply_text".
-
-ФОРМАТ ОТВЕТА:
-{"action": "...", "data": {...}, "reply_text": "..."}"""
-
-    def _parse_router_response(self, raw: str) -> dict:
-        try:
-            # Чистим markdown-теги (```json ... ```)
-            clean = raw.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-            parsed = json.loads(clean)
-            if "action" not in parsed:
-                raise ValueError("Missing 'action' key")
-            return parsed
-        except Exception as e:
-            self.logger.error(f"Ошибка парсинга JSON от LLM: {e}. Сырой ответ: {raw}")
-            return {"action": "clarify", "reply_text": "Извините, я вас не совсем понял. Переформулируйте, пожалуйста."}
-
-    def _dispatch(self, action: str) -> str:
-        handler = BaseActionHandler.create(action, self)
-        if not handler:
-            self.logger.warning(f"Неизвестный action: {action}")
-            return self.current_query.get("reply_text") or "Команда не распознана."
-
-        try:
-            return handler.run()
-        except Exception as e:
-            self.logger.error(f"Ошибка в хэндлере {action}: {e}", exc_info=True)
-            return "Возникла техническая проблема. Пожалуйста, попробуйте еще раз."
+        if owner is None:
+            raise LookupError("Session not found")
+        if client_token is not None and self.repo.get_user(owner["user_id"])["client_token"] != client_token:
+            raise LookupError("Session not found")
+        return self.repo.create_session(owner["user_id"])
