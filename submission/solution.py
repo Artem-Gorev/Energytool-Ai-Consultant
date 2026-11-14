@@ -1,27 +1,24 @@
 from __future__ import annotations
 
+import logging
 import csv
-import json
-import math
 import os
 import re
 import sys
 import tempfile
-import urllib.error
+import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from zipfile import ZipFile
-
-import numpy as np
 
 SCRIPT_DIR = Path(__file__).resolve().parent
-if (SCRIPT_DIR.parent / "backend").is_dir():
+if not __package__ and SCRIPT_DIR.name == "submission" and (SCRIPT_DIR.parent / "backend").is_dir():
     sys.path.insert(0, str(SCRIPT_DIR.parent))
 
-from backend.core.engine import CoreEngine
+from backend.agent.models import Message
+from backend.core.leaderboard import LeaderboardConsultant
 from backend.core.proxy import ModelProxy
-from backend.rag.chunker import MarkdownChunker, corpus_hash
-from backend.rag.retriever import HybridRetriever
+from backend.core.runtime import ConsultantRuntime
 
 
 TURN = re.compile(
@@ -29,81 +26,65 @@ TURN = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 USER_LABELS = {"пользователь", "клиент", "user"}
+FALLBACK = "Не удалось подготовить ответ. Уточните вопрос или обратитесь к специалисту."
 
 
-def question_messages(question: str) -> list[dict]:
+def question_messages(question: str) -> list[Message]:
+    logging.getLogger(__name__).debug("[SUBMISSION]: question_messages")
     turns = list(TURN.finditer(question))
-    if not turns or question[:turns[0].start()].strip() or turns[-1][1].lower() not in USER_LABELS:
+    if not turns or question[:turns[0].start()].strip():
         return [{"role": "user", "content": question}]
-    messages = []
+    messages: list[Message] = []
     for index, turn in enumerate(turns):
         end = turns[index + 1].start() if index + 1 < len(turns) else len(question)
         role = "user" if turn[1].lower() in USER_LABELS else "assistant"
         messages.append({"role": role, "content": question[turn.end():end].strip()})
-    return messages
+    for index in range(len(messages) - 1, -1, -1):
+        if messages[index]["role"] == "user":
+            return messages[:index + 1]
+    return [{"role": "user", "content": question}]
+
+
+def find_input(data_dir: Path, *names: str) -> Path:
+    logging.getLogger(__name__).debug("[SUBMISSION]: find_input")
+    cwd = Path.cwd()
+    roots = dict.fromkeys((cwd / data_dir, SCRIPT_DIR / data_dir, cwd, SCRIPT_DIR))
+    for name in names:
+        for root in roots:
+            path = root / name
+            if path.is_file():
+                return path
+    searched = ", ".join(str(root) for root in roots)
+    raise FileNotFoundError(f"Missing platform input {' or '.join(names)}; searched: {searched}")
 
 
 class Submission:
-    def __init__(self, proxy: ModelProxy):
+    def __init__(self, proxy: ModelProxy, logger: logging.Logger | None = None):
+        self.logger = logger or logging.getLogger(__name__)
+        self.logger.debug("[SUBMISSION]: Submission.__init__")
         self.proxy = proxy
-        self.data_dir = Path(os.getenv("DATA_DIR") or "data")
-        self.embedding_model = os.getenv("EMB_MODEL") or "BAAI/bge-m3"
-        self.top_k = max(1, int(os.getenv("TOP_K") or 4))
-        self.workers = min(8, max(1, int(os.getenv("MAX_WORKERS") or 1)))
-        self.reranker_model = (os.getenv("RERANKER_MODEL") or "").strip()
-        self.reranker_top_n = max(1, int(os.getenv("RERANKER_TOP_N") or 12))
-        threshold = os.getenv("RERANK_THRESHOLD")
-        self.rerank_threshold = float(threshold) if threshold else None
-        if self.rerank_threshold is not None and not math.isfinite(self.rerank_threshold):
-            raise ValueError("RERANK_THRESHOLD must be finite")
+        data_dir = os.getenv("DATA_DIR", "").strip()
+        self.data_dir = Path(data_dir if data_dir and data_dir != "DATA_DIR" else "data")
+        self.workers = min(8, max(1, int(os.getenv("MAX_WORKERS") or 3)))
 
-    def _rerank(self, query: str, documents: list[str]) -> list[float] | None:
-        try:
-            return self.proxy.rerank(self.reranker_model, query, documents)
-        except urllib.error.HTTPError as error:
-            print(f"Reranker HTTP {error.code}; keeping retrieval order.", file=sys.stderr)
-        except (urllib.error.URLError, TimeoutError, ValueError):
-            print("Reranker unavailable; keeping retrieval order.", file=sys.stderr)
-        return None
-
-    def _load_chunks(self, workspace: Path) -> dict:
-        source = workspace / "knowledge-base"
-        source.mkdir()
-        with ZipFile(self.data_dir / "knowledge-base.zip") as archive:
-            for member in archive.infolist():
-                relative = Path(member.filename)
-                if relative.suffix.lower() != ".md" or member.is_dir():
-                    continue
-                if relative.is_absolute() or any(part.startswith(".") or part == "__MACOSX" for part in relative.parts):
-                    continue
-                archive.extract(member, source)
-        entries = list(source.iterdir())
-        if len(entries) == 1 and entries[0].is_dir():
-            source = entries[0]
-        return {"corpus_hash": corpus_hash(source), "chunks": MarkdownChunker().build_chunks(source)}
-
-    def _encode(self, texts: list[str]) -> np.ndarray:
-        vectors = np.asarray(self.proxy.embed(self.embedding_model, texts), dtype=np.float32)
-        if vectors.ndim != 2 or vectors.shape[0] != len(texts):
-            raise ValueError("Invalid embedding matrix returned by proxy")
-        norms = np.linalg.norm(vectors, axis=1, keepdims=True)
-        if not np.isfinite(vectors).all() or not np.isfinite(norms).all() or (norms == 0).any():
-            raise ValueError("Invalid embedding values returned by proxy")
-        return vectors / norms
-
-    def _encode_query(self, query: str) -> np.ndarray:
-        return self._encode([query])[0]
-
-    def _build_index(self, workspace: Path, payload: dict) -> None:
-        chunks = payload["chunks"]
-        texts = [f"{chunk['title']} / {chunk['heading']}\n{chunk['text']}" for chunk in chunks]
-        vectors = np.concatenate([self._encode(texts[start:start + 32]) for start in range(0, len(texts), 32)])
-        np.save(workspace / "bge-m3.npy", vectors)
-        meta = {"model": self.embedding_model, "corpus_hash": payload["corpus_hash"], "count": len(chunks), "dimension": vectors.shape[1]}
-        (workspace / "dense-meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    def create_engine(self, workspace: Path, kb_path: Path) -> LeaderboardConsultant:
+        self.logger.debug("[SUBMISSION]: Submission.create_engine")
+        runtime = ConsultantRuntime(self.proxy, kb_path, logger=self.logger)
+        retriever = runtime.create_retriever(
+            workspace, prebuilt_index=SCRIPT_DIR / "energytool-index.npz", batch=True,
+            batch_rerank=os.getenv("ENABLE_BATCH_RERANK", "1") == "1",
+        )
+        return LeaderboardConsultant(retriever, self.proxy.generate, runtime.top_k, logger=self.logger)
 
     def run(self) -> None:
-        with (self.data_dir / "questions.csv").open(encoding="utf-8-sig", newline="") as source:
+        self.logger.debug("[SUBMISSION]: Submission.run")
+        started = time.monotonic()
+        questions_path = find_input(self.data_dir, "questions.csv", "train.csv")
+        kb_path = find_input(self.data_dir, "knowledge-base.zip", "knowledge_base.zip", "kb.zip")
+        if not all((self.proxy.base_url, self.proxy.api_key, self.proxy.model)):
+            raise RuntimeError("Set the platform's proxy URL, API key, and generation model")
+
+        with questions_path.open(encoding="utf-8-sig", newline="") as source:
             reader = csv.DictReader(source)
             if not {"id", "question"}.issubset(reader.fieldnames or []):
                 raise ValueError("questions.csv must contain id and question")
@@ -114,47 +95,47 @@ class Submission:
             raise ValueError("questions.csv contains duplicate IDs")
 
         with tempfile.TemporaryDirectory() as folder:
-            workspace = Path(folder)
-            payload = self._load_chunks(workspace)
-            chunks_path = workspace / "chunks.json"
-            chunks_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-            try:
-                self._build_index(workspace, payload)
-            except (urllib.error.URLError, TimeoutError, ValueError) as error:
-                if isinstance(error, urllib.error.HTTPError) and error.code in {401, 403}:
-                    raise
-                print("Proxy embeddings unavailable; using BM25.", file=sys.stderr)
-            retriever = HybridRetriever(
-                workspace,
-                chunks_path=chunks_path,
-                embedding_model=self.embedding_model,
-                encode_query=self._encode_query,
-                reranker=self._rerank if self.reranker_model else None,
-                rerank_top_n=self.reranker_top_n,
-                rerank_threshold=self.rerank_threshold,
-                cache_size=0 if self.workers > 1 else 256,
+            engine = self.create_engine(Path(folder), kb_path)
+            output = tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", newline="", dir=".", prefix=".submission-", delete=False,
             )
-            engine = CoreEngine(retriever, self.proxy.generate)
-            with (
-                Path("submission.csv").open("w", encoding="utf-8", newline="") as output,
-                ThreadPoolExecutor(max_workers=self.workers) as executor,
-            ):
-                writer = csv.writer(output)
-                writer.writerow(["id", "answer"])
-                for row in executor.map(lambda case: self._answer(engine, case), questions):
-                    writer.writerow(row)
+            output_path = Path(output.name)
+            try:
+                with output, ThreadPoolExecutor(max_workers=self.workers) as executor:
+                    writer = csv.writer(output)
+                    writer.writerow(["id", "answer"])
+                    statuses = Counter()
+                    for identifier, answer, status in executor.map(lambda case: self._answer(engine, case), questions):
+                        statuses[status] += 1
+                        writer.writerow((identifier, answer))
+                output_path.replace("submission.csv")
+                elapsed = time.monotonic() - started
+                self.logger.info("[SUBMISSION]: submission.csv written with %s answers in %.1fs, %s",
+                                 len(questions), elapsed, dict(statuses))
+            finally:
+                output_path.unlink(missing_ok=True)
 
-    def _answer(self, engine: CoreEngine, case: tuple[str, str]) -> tuple[str, str]:
+    def _answer(self, engine: LeaderboardConsultant, case: tuple[str, str], *, trace: dict | None = None) -> tuple[str, str, str]:
+        self.logger.debug("[SUBMISSION]: Submission._answer")
         identifier, question = case
+        status = "ok"
+        diagnostics = {} if trace is None else trace
         try:
-            result = engine.answer(question_messages(question), top_k=self.top_k)
-            answer = result["reply_text"].strip()[:10000].rstrip()
-        except (urllib.error.URLError, TimeoutError) as error:
-            if isinstance(error, urllib.error.HTTPError) and error.code in {401, 403}:
-                raise
+            answer = engine.answer(question_messages(question), trace=diagnostics).strip()
+            if retry := diagnostics.get("generation_retry"):
+                status = f"recovered:{retry}"
+        except (OSError, ValueError) as error:
+            code = getattr(error, "code", None)
+            status = f"HTTP {code}" if code is not None else type(error).__name__
             answer = ""
-        return identifier, answer or "Не удалось подготовить ответ. Уточните вопрос или обратитесь к специалисту."
+        if len(answer) > 10000:
+            status = "csv_truncated"
+        if not answer:
+            status = f"fallback:{status if status != 'ok' else 'empty_answer'}"
+        return identifier, answer[:10000].rstrip() or FALLBACK, status
 
 
 if __name__ == "__main__":
-    Submission(ModelProxy()).run()
+    logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(message)s")
+    logger = logging.getLogger(__name__)
+    Submission(ModelProxy(logger=logger), logger=logger).run()

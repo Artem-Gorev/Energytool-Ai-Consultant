@@ -53,11 +53,13 @@ class KnowledgeBaseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
             chunks_path = folder / "chunks.json"
-            chunks_path.write_text(json.dumps({"corpus_hash": corpus_hash(root), "chunks": build_chunks(root)}, ensure_ascii=False), encoding="utf-8")
+            chunks_path.write_text(json.dumps({"corpus_hash": corpus_hash(
+                root), "chunks": build_chunks(root)}, ensure_ascii=False), encoding="utf-8")
             retriever = HybridRetriever(folder, chunks_path=chunks_path)
             answer = retriever.search("Продаёт ли МТС электроэнергию?")
             self.assertIn("26-general.md", answer["documents"][0]["source"])
             generated = []
+
             def fake_llm(messages):
                 generated.append(messages)
                 return "Нет, МТС не продаёт электроэнергию."
@@ -75,12 +77,14 @@ class PortablePipelineTests(unittest.TestCase):
             root = Path(temporary) / "raw"
             product = root / "20-products" / "22-askue.md"
             product.parent.mkdir(parents=True)
-            product.write_text("# Платформа учёта\n\n## Для СНТ\n\nПлатформа собирает показания приборов учёта в СНТ.\n", encoding="utf-8")
+            product.write_text(
+                "# Платформа учёта\n\n## Для СНТ\n\nПлатформа собирает показания приборов учёта в СНТ.\n", encoding="utf-8")
             chunks = build_chunks(root)
             self.assertEqual(chunks[0]["product"], "metering_platform")
             self.assertIn("snt", chunks[0]["segments"])
             processed = Path(temporary) / "chunks.json"
-            processed.write_text(json.dumps({"corpus_hash": corpus_hash(root), "chunks": chunks}, ensure_ascii=False), encoding="utf-8")
+            processed.write_text(json.dumps({"corpus_hash": corpus_hash(
+                root), "chunks": chunks}, ensure_ascii=False), encoding="utf-8")
             result = HybridRetriever(Path(temporary) / "index", chunks_path=processed).search("СНТ показания приборов")
             self.assertEqual(result["documents"][0]["source"], "20-products/22-askue.md")
 

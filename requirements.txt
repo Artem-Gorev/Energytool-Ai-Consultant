@@ -1,2 +1,5 @@
 numpy==2.3.4
 sentence-transformers==5.4.0
+fastapi==0.143.2
+pydantic==2.14.2
+uvicorn==0.54.0

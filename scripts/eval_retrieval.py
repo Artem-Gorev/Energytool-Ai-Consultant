@@ -1,5 +1,6 @@
 import argparse
 import json
+import logging
 import sys
 from pathlib import Path
 
@@ -11,12 +12,15 @@ from backend.rag.retriever import HybridRetriever
 
 
 class RetrievalEvaluator:
-    def __init__(self, retriever: HybridRetriever, top_k: int):
+    def __init__(self, retriever: HybridRetriever, top_k: int, logger: logging.Logger | None = None):
+        self.logger = logger or logging.getLogger(__name__)
+        self.logger.debug("[EVAL]: RetrievalEvaluator initialized")
         self.retriever = retriever
         self.top_k = top_k
         self.known_ids = {chunk["doc_id"] for chunk in retriever.chunks}
 
     def run(self, cases_path: Path) -> None:
+        self.logger.debug("[EVAL]: run")
         answerable = hits = unanswerable = refusals = 0
         with cases_path.open(encoding="utf-8") as cases:
             for line_number, line in enumerate(cases, 1):
@@ -63,6 +67,7 @@ class RetrievalEvaluator:
 
 
 def main() -> None:
+    logging.getLogger(__name__).debug("[EVAL]: main")
     parser = argparse.ArgumentParser(description="Measure retrieval by chunk ID and check refusals")
     parser.add_argument(
         "cases",

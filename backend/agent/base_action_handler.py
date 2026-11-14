@@ -1,53 +1,57 @@
-# ============================================================
-# core/base.py
-# ============================================================
-from abc import ABC, abstractmethod
-from typing import Optional, TYPE_CHECKING
+import logging
 
-if TYPE_CHECKING:
-    from agent.orchestrator import CommandDispatcher
-    from api.llm_client import LLMClient
-    from rag.rag import RAGService
-    from api.kwl_db_repository import KnwDBRepo
+
+from abc import ABC, abstractmethod
+from typing import Optional
+
+from backend.agent.orchestrator import Orchestrator
+from backend.api.llm_client import LLMClient
+from backend.rag.rag import RAGService
+from backend.api.db_repository import DBRepository
 
 
 class BaseActionHandler(ABC):
     _HANDLERS: dict[str, type["BaseActionHandler"]] = {}
 
-    def __init__(self, orchestrator: "Orchestrator") -> None:
+    def __init__(self, orchestrator: "Orchestrator", logger: logging.Logger | None = None) -> None:
         self.orchestrator = orchestrator
-        self.logger = orchestrator.logger
+        self.logger = logger or orchestrator.logger
+        self.logger.debug("[HANDLER]: BaseActionHandler initialized")
 
     @classmethod
     def register(cls, action: str):
-        """Декоратор для регистрации класса-обработчика"""
+        logging.getLogger(__name__).debug("[HANDLER]: BaseActionHandler.register")
+
         def decorator(handler_cls: type["BaseActionHandler"]):
+            logging.getLogger(__name__).debug("[HANDLER]: decorator")
             cls._HANDLERS[action] = handler_cls
             return handler_cls
         return decorator
 
     @classmethod
     def create(cls, action: str, orchestrator: "Orchestrator") -> Optional["BaseActionHandler"]:
-        """Фабрика: возвращает экземпляр нужного хэндлера по action"""
+        logging.getLogger(__name__).debug("[HANDLER]: BaseActionHandler.create")
         handler_cls = cls._HANDLERS.get(action)
         if handler_cls:
             return handler_cls(orchestrator)
         return None
 
-    # Удобные шорткаты для доступа к сервисам через оркестратор
     @property
     def llm(self) -> "LLMClient":
+        self.logger.debug("[HANDLER]: BaseActionHandler.llm")
         return self.orchestrator.llm_client
 
     @property
     def rag(self) -> "RAGService":
+        self.logger.debug("[HANDLER]: BaseActionHandler.rag")
         return self.orchestrator.rag_service
 
     @property
     def repo(self) -> "DBRepository":
+        self.logger.debug("[HANDLER]: BaseActionHandler.repo")
         return self.orchestrator.repo
 
     @abstractmethod
     def run(self) -> str:
-        """Основная логика обработчика. Возвращает ответ пользователю."""
+        self.logger.debug("[HANDLER]: BaseActionHandler.run")
         pass

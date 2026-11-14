@@ -1,3 +1,5 @@
+import logging
+import http.client
 import json
 import math
 import os
@@ -6,13 +8,25 @@ import urllib.error
 import urllib.request
 
 
+class EmptyCompletion(ValueError):
+    pass
+
+
+class TruncatedCompletion(ValueError):
+    pass
+
+
 class ModelProxy:
-    def __init__(self):
-        self.base_url = (os.getenv("LLM_BASE_URL") or os.getenv("OPENAI_BASE_URL") or "").rstrip("/")
+    def __init__(self, logger: logging.Logger | None = None):
+        self.logger = logger or logging.getLogger(__name__)
+        self.logger.debug("[PROXY]: ModelProxy.__init__")
+        self.base_url = (os.getenv("LLM_BASE_URL") or os.getenv(
+            "OPENAI_BASE_URL") or os.getenv("BASE_URL") or "").rstrip("/")
         self.api_key = os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY")
         self.model = os.getenv("LLM_MODEL") or os.getenv("OPENAI_MODEL") or os.getenv("GEN_MODEL")
 
     def request(self, route: str, payload: dict, *, timeout: float = 45, attempts: int = 2) -> dict:
+        self.logger.debug("[PROXY]: ModelProxy.request")
         if not self.base_url or not self.api_key:
             raise RuntimeError("The platform proxy URL and key are required")
         request = urllib.request.Request(
@@ -28,30 +42,47 @@ class ModelProxy:
             except urllib.error.HTTPError as error:
                 if attempt == attempts - 1 or (error.code != 429 and not 500 <= error.code < 600):
                     raise
-            except (TimeoutError, urllib.error.URLError):
+            except (OSError, http.client.HTTPException) as error:
                 if attempt == attempts - 1:
-                    raise
+                    raise urllib.error.URLError(error) from error
             time.sleep(0.5)
 
     def generate(self, messages: list[dict]) -> str:
+        self.logger.debug("[PROXY]: ModelProxy.generate")
         if not self.model:
             raise RuntimeError("Set LLM_MODEL, OPENAI_MODEL or GEN_MODEL")
         payload = self.request("chat/completions", {
             "model": self.model,
             "messages": messages,
             "temperature": float(os.getenv("TEMPERATURE", "0.1")),
-            "max_tokens": int(os.getenv("MAX_TOKENS", "450")),
+            "max_tokens": int(os.getenv("MAX_TOKENS", "1024")),
         })
-        return payload["choices"][0]["message"]["content"].strip()
+        try:
+            choice = payload["choices"][0]
+            content = choice["message"].get("content")
+            finish_reason = choice.get("finish_reason")
+        except (KeyError, IndexError, TypeError, AttributeError) as error:
+            raise ValueError("Invalid chat completion response") from error
+        if finish_reason == "length":
+            raise TruncatedCompletion("Chat completion reached the token limit")
+        if not isinstance(content, str) or not content.strip():
+            raise EmptyCompletion("Chat completion has no final text")
+        return content.strip()
 
-    def embed(self, model: str, texts: list[str]) -> list[list[float]]:
-        payload = self.request("embeddings", {"model": model, "input": texts})
-        rows = sorted(payload["data"], key=lambda row: row["index"])
+    def embed(self, model: str, texts: list[str], *, timeout: float = 45, attempts: int = 2) -> list[list[float]]:
+        self.logger.debug("[PROXY]: ModelProxy.embed")
+        payload = self.request("embeddings", {"model": model, "input": texts}, timeout=timeout, attempts=attempts)
+        try:
+            rows = sorted(payload["data"], key=lambda row: row["index"])
+            embeddings = [row["embedding"] for row in rows]
+        except (KeyError, TypeError) as error:
+            raise ValueError("Invalid embedding response") from error
         if [row["index"] for row in rows] != list(range(len(texts))):
             raise ValueError("The proxy did not return one embedding per input")
-        return [row["embedding"] for row in rows]
+        return embeddings
 
-    def rerank(self, model: str, query: str, documents: list[str]) -> list[float]:
+    def rerank(self, model: str, query: str, documents: list[str], *, timeout: float = 15) -> list[float]:
+        self.logger.debug("[PROXY]: ModelProxy.rerank")
         if not documents:
             return []
         route = (os.getenv("RERANKER_ENDPOINT") or "rerank").strip("/")
@@ -60,10 +91,10 @@ class ModelProxy:
             "query": query,
             "documents": documents,
             "top_n": len(documents),
-        }, timeout=15, attempts=1)
+        }, timeout=timeout, attempts=1)
 
         scores = {}
-        rows = payload.get("results") if isinstance(payload, dict) else None
+        rows = payload.get("results", payload.get("data")) if isinstance(payload, dict) else None
         if not isinstance(rows, list):
             raise ValueError("Invalid reranker response: expected results")
         for row in rows:

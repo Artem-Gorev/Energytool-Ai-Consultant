@@ -34,8 +34,10 @@ class ConsultantEngine:
         self.retriever = retriever
         self.knowledge_rules = knowledge_rules
         self.logger = logger or logging.getLogger(__name__)
+        self.logger.debug("[CONSULTANT]: ConsultantEngine initialized")
 
     def process(self, turn: TurnInput) -> TurnResult:
+        self.logger.debug("[CONSULTANT]: ConsultantEngine.process")
         if not turn.text.strip():
             return TurnResult("Напишите, пожалуйста, чем я могу помочь.", turn.state)
 
@@ -58,11 +60,12 @@ class ConsultantEngine:
                 )
             return self._collect(turn, route)
         except (ValueError, RuntimeError, OSError) as exc:
-            self.logger.warning("Consultant turn failed (%s)", type(exc).__name__)
+            self.logger.warning("[CONSULTANT]: Turn failed (%s)", type(exc).__name__)
             return TurnResult(TEMPORARY_ERROR, turn.state)
 
     def _route(self, turn: TurnInput) -> dict[str, object]:
-        # Interpret bare assent deterministically after a contact offer.
+
+        self.logger.debug("[CONSULTANT]: ConsultantEngine._route")
         if turn.state.lead_offered and BARE_YES.fullmatch(turn.text.strip()):
             return dict(action="start_lead", phone=None, fio=None, company=None)
         payload = {
@@ -82,6 +85,7 @@ class ConsultantEngine:
         return route
 
     def _consult(self, turn: TurnInput, query: str) -> TurnResult:
+        self.logger.debug("[CONSULTANT]: ConsultantEngine._consult")
         chunks, _ = self.retriever.retrieve(query)
         state = replace(turn.state, consultation=Consultation(turn.text, query), lead_offered=False)
         if not chunks:
@@ -124,6 +128,7 @@ class ConsultantEngine:
         return TurnResult(answer, state, sources)
 
     def _collect(self, turn: TurnInput, route: dict[str, object]) -> TurnResult:
+        self.logger.debug("[CONSULTANT]: ConsultantEngine._collect")
         contacts = merge_contacts(route, turn.text, turn.state.draft or Contacts())
         if contacts.phone is None:
             text = ASK_CONTACT if route["phone"] is None else "Проверьте номер телефона и напишите его ещё раз."
@@ -133,6 +138,7 @@ class ConsultantEngine:
 
 
 def _contains_source(answer: str, source: str) -> bool:
-    # Source labels may also be ordinary product names. Check filenames and paths.
+
+    logging.getLogger(__name__).debug("[CONSULTANT]: _contains_source")
     is_file_or_path = "/" in source or re.search(r"\.[a-z0-9]{2,6}$", source, re.IGNORECASE)
     return bool(is_file_or_path and source.casefold() in answer.casefold())
