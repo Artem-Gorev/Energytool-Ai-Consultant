@@ -37,7 +37,6 @@ FALLBACK = "Не удалось подготовить ответ. Уточни�
 
 def question_messages(question: str) -> list[Message]:
     logging.getLogger(__name__).debug("[SUBMISSION]: question_messages")
-    # Some CSV exporters store the conversation as a JSON messages array.
     try:
         parsed = json.loads(question)
     except (ValueError, RecursionError):
@@ -110,7 +109,6 @@ class Submission:
         self.logger.debug("[SUBMISSION]: Submission.run")
         started = time.monotonic()
         self.deadline = started + 1160
-        # Reserve the final six minutes for answers, not query rewriting/review.
         self.auxiliary_deadline = started + 800
         self.proxy.deadline = self.deadline
         questions_path = find_input(self.data_dir, "questions.csv", "train.csv")

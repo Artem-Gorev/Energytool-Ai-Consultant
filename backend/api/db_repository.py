@@ -33,153 +33,65 @@ class DBRepository:
             cursor = conn.cursor()
             cursor.execute("PRAGMA journal_mode=WAL;")
 
-            cursor.execute("""
-                           CREATE TABLE IF NOT EXISTS users
-                           (
-                               id
-                               TEXT
-                               PRIMARY
-                               KEY,
-                               client_token
-                               TEXT
-                               UNIQUE
-                               NOT
-                               NULL,
-                               fio
-                               TEXT,
-                               phone
-                               TEXT,
-                               company
-                               TEXT,
-                               created_at
-                               TIMESTAMP
-                               DEFAULT
-                               CURRENT_TIMESTAMP
-                           )
-                           """)
+            cursor.execute(
+                "CREATE TABLE IF NOT EXISTS users ( "
+                "    id TEXT PRIMARY KEY, "
+                "    client_token TEXT UNIQUE NOT NULL, "
+                "    fio TEXT, "
+                "    phone TEXT, "
+                "    company TEXT, "
+                "    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP "
+                ")",
+            )
 
-            cursor.execute("""
-                           CREATE TABLE IF NOT EXISTS sessions
-                           (
-                               id
-                               TEXT
-                               PRIMARY
-                               KEY,
-                               user_id
-                               TEXT
-                               NOT
-                               NULL,
-                               summary
-                               TEXT,
-                               status
-                               TEXT
-                               DEFAULT
-                               'active',
-                               created_at
-                               TIMESTAMP
-                               DEFAULT
-                               CURRENT_TIMESTAMP,
-                               FOREIGN
-                               KEY
-                           (
-                               user_id
-                           ) REFERENCES users
-                           (
-                               id
-                           )
-                               )
-                           """)
+            cursor.execute(
+                "CREATE TABLE IF NOT EXISTS sessions ( "
+                "    id TEXT PRIMARY KEY, "
+                "    user_id TEXT NOT NULL, "
+                "    summary TEXT, "
+                "    status TEXT DEFAULT 'active', "
+                "    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
+                "    FOREIGN KEY ( user_id ) REFERENCES users ( id ) "
+                ")",
+            )
 
-            cursor.execute("""
-                           CREATE TABLE IF NOT EXISTS messages
-                           (
-                               id
-                               INTEGER
-                               PRIMARY
-                               KEY
-                               AUTOINCREMENT,
-                               session_id
-                               TEXT
-                               NOT
-                               NULL,
-                               role
-                               TEXT
-                               NOT
-                               NULL,
-                               content
-                               TEXT
-                               NOT
-                               NULL,
-                               latency_ms
-                               INTEGER,
-                               created_at
-                               TIMESTAMP
-                               DEFAULT
-                               CURRENT_TIMESTAMP,
-                               FOREIGN
-                               KEY
-                           (
-                               session_id
-                           ) REFERENCES sessions
-                           (
-                               id
-                           )
-                               )
-                           """)
+            cursor.execute(
+                "CREATE TABLE IF NOT EXISTS messages ( "
+                "    id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "    session_id TEXT NOT NULL, "
+                "    role TEXT NOT NULL, "
+                "    content TEXT NOT NULL, "
+                "    latency_ms INTEGER, "
+                "    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
+                "    FOREIGN KEY ( session_id ) REFERENCES sessions ( id ) "
+                ")",
+            )
 
-            cursor.execute("""
-                           CREATE TABLE IF NOT EXISTS leads
-                           (
-                               id
-                               INTEGER
-                               PRIMARY
-                               KEY
-                               AUTOINCREMENT,
-                               user_id
-                               TEXT
-                               NOT
-                               NULL,
-                               session_id
-                               TEXT
-                               NOT
-                               NULL,
-                               summary
-                               TEXT,
-                               created_at
-                               TIMESTAMP
-                               DEFAULT
-                               CURRENT_TIMESTAMP,
-                               FOREIGN
-                               KEY
-                           (
-                               user_id
-                           ) REFERENCES users
-                           (
-                               id
-                           ),
-                               FOREIGN KEY
-                           (
-                               session_id
-                           ) REFERENCES sessions
-                           (
-                               id
-                           )
-                               )
-                           """)
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS dialog_states (
-                    session_id TEXT PRIMARY KEY REFERENCES sessions(id),
-                    state_json TEXT NOT NULL
-                )
-            """)
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS lead_contacts (
-                    lead_id INTEGER PRIMARY KEY REFERENCES leads(id),
-                    fio TEXT,
-                    phone TEXT,
-                    company TEXT
-                )
-            """)
+            cursor.execute(
+                "CREATE TABLE IF NOT EXISTS leads ( "
+                "    id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "    user_id TEXT NOT NULL, "
+                "    session_id TEXT NOT NULL, "
+                "    summary TEXT, "
+                "    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP, "
+                "    FOREIGN KEY ( user_id ) REFERENCES users ( id ), "
+                "    FOREIGN KEY ( session_id ) REFERENCES sessions ( id ) "
+                ")",
+            )
+            cursor.execute(
+                "CREATE TABLE IF NOT EXISTS dialog_states ( "
+                "    session_id TEXT PRIMARY KEY REFERENCES sessions(id), "
+                "    state_json TEXT NOT NULL "
+                ")",
+            )
+            cursor.execute(
+                "CREATE TABLE IF NOT EXISTS lead_contacts ( "
+                "    lead_id INTEGER PRIMARY KEY REFERENCES leads(id), "
+                "    fio TEXT, "
+                "    phone TEXT, "
+                "    company TEXT "
+                ")",
+            )
 
     def get_or_create_user(self, client_token: str) -> str:
         self.logger.debug("[DB]: DBRepository.get_or_create_user")
@@ -203,13 +115,14 @@ class DBRepository:
         self.logger.debug("[DB]: DBRepository.update_user_data")
         with self._lock, self._get_connection() as conn:
 
-            conn.execute("""
-                         UPDATE users
-                         SET fio     = COALESCE(?, fio),
-                             phone   = COALESCE(?, phone),
-                             company = COALESCE(?, company)
-                         WHERE id = ?
-                         """, (data.get("fio"), data.get("phone"), data.get("company"), user_id))
+            conn.execute(
+                "UPDATE users "
+                "SET fio     = COALESCE(?, fio), "
+                "phone   = COALESCE(?, phone), "
+                "company = COALESCE(?, company) "
+                "WHERE id = ?",
+                (data.get("fio"), data.get("phone"), data.get("company"), user_id),
+            )
             conn.commit()
 
     def create_session(self, user_id: str) -> str:
@@ -251,24 +164,26 @@ class DBRepository:
     def get_history(self, session_id: str, limit: int = 10) -> list[dict]:
         self.logger.debug("[DB]: DBRepository.get_history")
         with self._get_connection() as conn:
-            rows = conn.execute("""
-                                SELECT role, content
-                                FROM messages
-                                WHERE session_id = ?
-                                ORDER BY id DESC LIMIT ?
-                                """, (session_id, limit)).fetchall()
+            rows = conn.execute(
+                "SELECT role, content "
+                "FROM messages "
+                "WHERE session_id = ? "
+                "ORDER BY id DESC LIMIT ?",
+                (session_id, limit),
+            ).fetchall()
 
             return [{"role": r["role"], "content": r["content"]} for r in reversed(rows)]
 
     def get_full_history(self, session_id: str) -> list[dict]:
         self.logger.debug("[DB]: DBRepository.get_full_history")
         with self._get_connection() as conn:
-            rows = conn.execute("""
-                                SELECT role, content, latency_ms, created_at
-                                FROM messages
-                                WHERE session_id = ?
-                                ORDER BY id ASC
-                                """, (session_id,)).fetchall()
+            rows = conn.execute(
+                "SELECT role, content, latency_ms, created_at "
+                "FROM messages "
+                "WHERE session_id = ? "
+                "ORDER BY id ASC",
+                (session_id,),
+            ).fetchall()
             return [dict(r) for r in rows]
 
     def get_dialog_state(self, session_id: str) -> DialogState:
@@ -296,16 +211,16 @@ class DBRepository:
                 [(session_id, "user", text, None), (session_id, "assistant", result.text, latency_ms)],
             )
             conn.execute(
-                """INSERT INTO dialog_states (session_id, state_json) VALUES (?, ?)
-                   ON CONFLICT(session_id) DO UPDATE SET state_json = excluded.state_json""",
+                "INSERT INTO dialog_states (session_id, state_json) VALUES (?, ?) "
+                "ON CONFLICT(session_id) DO UPDATE SET state_json = excluded.state_json",
                 (session_id, json.dumps(asdict(result.state), ensure_ascii=False)),
             )
             if result.lead is not None:
                 contacts = result.lead.contacts
                 summary = json.dumps(asdict(result.lead.summary), ensure_ascii=False)
                 conn.execute(
-                    """UPDATE users SET fio = COALESCE(?, fio), phone = COALESCE(?, phone),
-                                        company = COALESCE(?, company) WHERE id = ?""",
+                    "UPDATE users SET fio = COALESCE(?, fio), phone = COALESCE(?, phone), "
+                    "company = COALESCE(?, company) WHERE id = ?",
                     (contacts.fio, contacts.phone, contacts.company, user_id),
                 )
                 lead_id = conn.execute(
@@ -339,16 +254,16 @@ class DBRepository:
     def get_leads(self) -> list[dict]:
         self.logger.debug("[DB]: DBRepository.get_leads")
         with self._get_connection() as conn:
-            rows = conn.execute("""
-                                SELECT l.id,
-                                       l.created_at,
-                                       l.summary,
-                                       CASE WHEN c.lead_id IS NULL THEN u.fio ELSE c.fio END AS fio,
-                                       CASE WHEN c.lead_id IS NULL THEN u.phone ELSE c.phone END AS phone,
-                                       CASE WHEN c.lead_id IS NULL THEN u.company ELSE c.company END AS company
-                                FROM leads l
-                                         JOIN users u ON u.id = l.user_id
-                                         LEFT JOIN lead_contacts c ON c.lead_id = l.id
-                                ORDER BY l.created_at DESC
-                                """).fetchall()
+            rows = conn.execute(
+                "SELECT l.id, "
+                "l.created_at, "
+                "l.summary, "
+                "CASE WHEN c.lead_id IS NULL THEN u.fio ELSE c.fio END AS fio, "
+                "CASE WHEN c.lead_id IS NULL THEN u.phone ELSE c.phone END AS phone, "
+                "CASE WHEN c.lead_id IS NULL THEN u.company ELSE c.company END AS company "
+                "FROM leads l "
+                "JOIN users u ON u.id = l.user_id "
+                "LEFT JOIN lead_contacts c ON c.lead_id = l.id "
+                "ORDER BY l.created_at DESC",
+            ).fetchall()
             return [dict(r) for r in rows]

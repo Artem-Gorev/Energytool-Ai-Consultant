@@ -20,7 +20,6 @@ def merge_contacts(fields: dict[str, object], user_text: str, draft: Contacts) -
         candidate = fields[name]
         if candidate is None:
             continue
-        # Optional identity fields must never invalidate an otherwise usable phone.
         if name != "phone" and (not isinstance(candidate, str) or not candidate.strip()
                                 or candidate.strip() not in user_text):
             continue

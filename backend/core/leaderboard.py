@@ -167,8 +167,6 @@ class LeaderboardConsultant:
         if not self.plan_search or not self.allow_auxiliary():
             return documents
         latest = messages[-1]["content"]
-        # Resolve dialogue references and compound requests; simple standalone
-        # questions keep the single-generation fast path.
         if len(messages) == 1 and len(latest.split()) < 24 and not FACET_BOUNDARY.search(latest):
             return documents
         try:
@@ -185,9 +183,6 @@ class LeaderboardConsultant:
                 raise InvalidModelOutput("oversized_search_query")
             groups = []
             for query in queries:
-                # These supplementary lookups are local: no additional embedding
-                # or reranking calls per facet, and no invented model facts enter
-                # the answer context. Only original corpus passages are returned.
                 hits = self.retriever.bm25.search(expand_search_query(query), 4)
                 groups.append([self.retriever.chunks[index] for index, _ in hits])
             merged, seen = [], set()
@@ -316,7 +311,6 @@ class LeaderboardConsultant:
                     trace.update(review_status="applied", draft=answer, review_changed=reviewed != answer)
                 return reviewed
             except (OSError, ValueError, RuntimeError) as error:
-                # A failed optional review must not discard an already usable answer.
                 if trace is not None:
                     trace["review_status"] = "fallback:" + type(error).__name__
         return answer

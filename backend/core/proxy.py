@@ -223,6 +223,5 @@ class ModelProxy:
             scores[index] = float(score) if score is not None else None
         if any(score is None for score in scores.values()):
             scores = {index: -float(position) for position, index in enumerate(scores)}
-        # Some compatible proxies return only their top results, or order only.
         floor = min(scores.values()) - 1.0
         return [scores.get(index, floor) for index in range(len(documents))]
