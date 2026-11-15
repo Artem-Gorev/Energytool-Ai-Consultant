@@ -59,7 +59,6 @@ export function mountFieldCaret(scope) {
     for (const name of textStyles) mirror.style[name] = style[name];
     mirror.style.width = Math.max(0, field.clientWidth - left - right) + 'px';
     mirror.style.whiteSpace = multiline ? style.whiteSpace : 'pre';
-    // Match wrapping with a DOM range. Only masked characters enter the mirror for passwords.
     const text = field.type === 'password' ? '•'.repeat(field.value.length) : field.value;
     mirror.textContent = multiline || !text ? text + '\u200b' : text;
     range.setStart(mirror.firstChild, index);

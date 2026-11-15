@@ -30,7 +30,6 @@ function clientToken() {
   const key = 'energytool.client.v1';
   let tabToken;
   try {
-    // Keep the identity from older tabs so their conversations remain accessible.
     tabToken = sessionStorage.getItem(key);
   } catch {}
   let token = tabToken || newId();

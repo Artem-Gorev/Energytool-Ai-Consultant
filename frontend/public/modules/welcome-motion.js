@@ -17,7 +17,6 @@ const colors = lightColors.flatMap(({ rgb }) =>
 );
 
 function cloudParticles() {
-  // A fixed seed keeps the same pattern on every open and in reduced-motion mode.
   let seed = 4259;
   const random = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
@@ -25,7 +24,6 @@ function cloudParticles() {
   };
   const count = 5500;
   const particles = Array.from({ length: count }, (_, index) => {
-    // Sample the entire sphere, including a softer layer below the surface.
     const y = 1 - 2 * (index + random()) / count;
     const angle = index * goldenAngle + (random() - .5) * .15;
     const ring = Math.sqrt(1 - y * y);
@@ -76,7 +74,6 @@ export function mountWelcomeMotion(canvas) {
     const tiltCos = Math.cos(tilt);
     const tiltSin = Math.sin(tilt);
     const breath = Math.sin(phase * 2);
-    // Transform the light into the cloud's coordinates before shading the folds.
     const lightY = -.56 * tiltCos + .65 * tiltSin;
     const lightZ = .56 * tiltSin + .65 * tiltCos;
     const lightX = -.50 * cos - lightZ * sin;
@@ -97,7 +94,6 @@ export function mountWelcomeMotion(canvas) {
       const projectedX = center + (x * cos + z * sin) * radius * perspective;
       const projectedY = center + (y * tiltCos - depthBeforeTilt * tiltSin) * radius * perspective;
 
-      // Light grazes the slopes of the folds, leaving softer particles in their valleys.
       const foldSlope = Math.cos(foldPhase);
       const surfaceLight = x * lightX + y * lightY + z * lightDepth - .45 * foldSlope;
       const ridge = (1 + Math.sin(foldPhase + 1.1)) / 2;

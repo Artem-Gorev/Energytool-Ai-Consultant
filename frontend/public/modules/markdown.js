@@ -1,6 +1,5 @@
 import { formatTypography } from './typography.js';
 
-// The parser builds DOM nodes from a small Markdown allowlist. Raw HTML is always plain text.
 export function safeHref(value) {
   if (typeof value !== 'string') return null;
   try {

@@ -157,7 +157,7 @@ export async function createApp(env = process.env) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  try { process.loadEnvFile('.env'); }
+  try { process.loadEnvFile(fileURLToPath(new URL('../../.env', import.meta.url))); }
   catch (error) { if (error.code !== 'ENOENT') throw error; }
   const { server, mode, reviewKey } = await createApp();
   const port = envNumber(process.env.PORT, 3000, 1, 65535);

@@ -8,6 +8,6 @@
   "scripts": {
     "start": "node server/index.mjs",
     "dev": "node server/index.mjs",
-    "test": "node --test"
+    "test": "node --test ../tests/frontend/*.test.mjs"
   }
 }

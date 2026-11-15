@@ -1,6 +1,0 @@
-.git
-.env
-.local
-docs
-node_modules
-test

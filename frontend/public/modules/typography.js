@@ -15,7 +15,6 @@ const suffix = new RegExp(
   'giu'
 );
 
-// Nonbreaking spaces move a short word together with its neighbour at every width.
 export function keepShortWords(value) {
   return String(value)
     .replace(orphan, (matched, shortWord) => shortWord.replaceAll('-', '\u2011') + '\u00a0'.repeat(matched.length - shortWord.length))
@@ -26,7 +25,6 @@ const skipped = 'script, style, code, pre, textarea, input, select, svg, canvas,
 const block = 'address, article, aside, blockquote, br, button, dd, details, dialog, div, dl, dt, fieldset, figcaption, figure, footer, form, h1, h2, h3, h4, h5, h6, header, hr, label, li, main, nav, ol, p, section, summary, table, tbody, td, th, tr, ul, wbr';
 
 export function formatTypography(root) {
-  // Inline Markdown elements and links can sit between a short word and its neighbour.
   const runs = [];
   let run = [];
   function finishRun() {
@@ -53,7 +51,6 @@ export function formatTypography(root) {
   finishRun();
   for (const run of runs) {
     const original = run.map(node => node.data).join('');
-    // Keep the string the same length so spaces across inline tags keep their own nodes.
     const formatted = keepShortWords(original);
     if (original === formatted) continue;
     let offset = 0;

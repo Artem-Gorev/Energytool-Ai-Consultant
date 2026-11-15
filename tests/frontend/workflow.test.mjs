@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { createApp } from '../server/index.mjs';
+import { createApp } from '../../frontend/server/index.mjs';
 
 async function serve(server, t) {
   server.listen(0, '127.0.0.1');
