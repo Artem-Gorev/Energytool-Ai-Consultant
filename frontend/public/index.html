@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="description" content="Демонстрационная версия EnergyTool с AI-консультантом">
+  <title>EnergyTool — цифровизация энергетики</title>
+  <link rel="icon" href="/assets/favicon.ico">
+  <link rel="preload" href="/assets/hero.webp" as="image">
+  <link rel="stylesheet" href="/styles/site.css">
+  <link rel="stylesheet" href="/styles/chat.css">
+  <script type="module" src="/modules/home.js"></script>
+</head>
+<body class="home-page" id="top">
+  <a class="skip-link" href="#main">Перейти к содержанию</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="EnergyTool — начало страницы">
+        <img src="/assets/mts.svg?v=2" alt="" width="32" height="32"><span>ENERGYTOOL</span>
+      </a>
+      <nav class="desktop-nav" aria-label="Основная навигация">
+        <div class="service-nav">
+          <button type="button" class="nav-button" id="services-toggle" aria-expanded="false" aria-controls="services-menu">Услуги <span class="down-arrow" aria-hidden="true"></span></button>
+          <div id="services-menu" class="services-menu" hidden></div>
+        </div>
+        <a href="https://energytool.mts.ru/shop" target="_blank" rel="noopener">Магазин<span class="sr-only"> — внешний сайт</span></a>
+      </nav>
+      <div class="header-actions">
+        <a class="cart-link" href="https://energytool.mts.ru/cart" target="_blank" rel="noopener" aria-label="Корзина — внешний сайт"><img src="/assets/cart.svg?v=2" alt="" width="32" height="32"></a>
+        <button id="open-assistant" class="assistant-launch" type="button" aria-label="Открыть AI-консультант" aria-controls="assistant" aria-haspopup="dialog" aria-expanded="false">
+          <span data-icon="sparkles" aria-hidden="true"></span>
+          <span class="launch-full">AI-консультант</span><span class="launch-short" aria-hidden="true">AI<span class="launch-chat-word">-чат</span></span>
+        </button>
+        <button class="button button-red header-login" type="button" data-notice="login">Войти</button>
+        <button id="mobile-toggle" type="button" class="mobile-toggle" aria-label="Открыть меню" aria-expanded="false" aria-controls="mobile-nav"><span data-icon="menu"></span></button>
+      </div>
+    </div>
+    <nav class="mobile-nav" id="mobile-nav" aria-label="Мобильная навигация" hidden></nav>
+  </header>
+  <main id="main">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="container hero-inner">
+        <div class="hero-copy">
+          <h1 id="hero-title">Сервис цифровизации энергетики и учёта энергоресурсов от EnergyTool</h1>
+          <p class="hero-subtitle">Лучшие решения на рынке энергетических услуг *</p>
+          <p class="hero-description">Комплекс программных решений, которые помогут оптимизировать энергетические расходы вашей организации, выявить подозрительную активность абонентов и автоматизировать процессы сбора и анализа данных</p>
+          <div class="hero-actions">
+            <button class="button button-red" type="button" data-notice="consult">Заказать консультацию</button>
+            <button class="button button-outline" type="button" data-notice="login">Войти в кабинет</button>
+          </div>
+        </div>
+        <p class="hero-footnote">* По версии премии ComNews Awards 2023 и «Цифровые вершины 2021»</p>
+      </div>
+    </section>
+    <section class="site-section container solutions" id="solutions" aria-labelledby="solutions-title">
+      <h2 id="solutions-title">Что мы предлагаем?</h2>
+      <div class="solutions-grid" id="solutions-grid"></div>
+    </section>
+    <section class="geography" id="geography" aria-labelledby="geography-title">
+      <div class="container">
+        <h2 id="geography-title">География реализованных проектов</h2>
+        <dl class="metrics">
+          <div><dt>24 000+</dt><dd>Заведённых приборов учёта в облачное АСКУЭ</dd></div>
+          <div><dt>450 000+</dt><dd>Подключено к аналитическому модулю</dd></div>
+          <div><dt>50+</dt><dd>Городов поставок</dd></div>
+        </dl>
+      </div>
+      <a class="map" href="https://energytool.mts.ru/" target="_blank" rel="noopener" aria-label="Карта реализованных проектов на оригинальной странице">
+        <picture>
+          <source media="(max-width: 600px)" srcset="/assets/map-mobile.jpg">
+          <img src="/assets/map-desktop.jpg" alt="Карта реализованных проектов EnergyTool" width="1440" height="500" loading="lazy">
+        </picture>
+      </a>
+    </section>
+    <section class="site-section container benefits" id="benefits" aria-labelledby="benefits-title">
+      <h2 id="benefits-title">Почему стоит работать с нами?</h2>
+      <div class="benefit-grid" id="benefit-grid"></div>
+      <div class="center"><button class="button button-red" type="button" data-notice="consult">Связаться с нами</button></div>
+    </section>
+    <div class="container video-wrap">
+      <a class="video-cover" href="https://lk.energytool.mts.ru/s3/250528_MTS_Energy_mix.mov" target="_blank" rel="noopener" aria-label="Смотреть видео об EnergyTool на оригинальном сайте">
+        <img src="/assets/video-preview.jpg" alt="" width="1072" height="603" loading="lazy">
+        <span data-icon="play" aria-hidden="true"></span>
+      </a>
+    </div>
+    <section class="site-section container faq" id="faq" aria-labelledby="faq-title">
+      <h2 id="faq-title">Вопросы и ответы</h2>
+      <div id="faq-list"></div>
+    </section>
+  </main>
+  <footer class="site-footer">
+    <div class="container footer-cta">
+      <div>
+        <h2>Остались вопросы?</h2>
+        <p>Свяжитесь с нами, и мы ответим на возникшие вопросы</p>
+        <button class="button button-red" type="button" data-notice="consult">Заказать консультацию</button>
+      </div>
+      <img src="/assets/footer.svg?v=2" alt="" width="192" height="192" loading="lazy">
+    </div>
+    <div class="footer-secondary">
+      <div class="container footer-grid">
+        <div><strong>EnergyTool</strong><p>Комплекс программных решений, которые помогут оптимизировать энергетические расходы вашей организации, выявить подозрительную активность абонентов и автоматизировать процессы сбора и анализа данных. Программное обеспечение не требует установки. Доступ осуществляется через web – интерфейс.</p></div>
+        <ul id="footer-links"></ul>
+        <p class="copyright">© 2026 ENERGYTOOL. Все права защищены. Вы можете уточнить стоимость <button class="inline-button" type="button" data-notice="consult">заказав консультацию</button>.</p>
+      </div>
+    </div>
+  </footer>
+
+  <dialog id="site-notice" class="site-notice" aria-labelledby="notice-title">
+    <button type="button" class="icon-button notice-close" aria-label="Закрыть"><span data-icon="close"></span></button>
+    <h2 id="notice-title"></h2>
+    <p id="notice-text"></p>
+    <button type="button" class="button button-red" id="notice-chat">Открыть AI-консультант</button>
+    <a class="button button-outline-dark" href="https://energytool.mts.ru/" target="_blank" rel="noopener">Открыть оригинал ↗</a>
+  </dialog>
+  <dialog id="assistant" class="assistant" aria-labelledby="assistant-title"></dialog>
+</body>
+</html>
