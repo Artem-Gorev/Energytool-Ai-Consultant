@@ -192,6 +192,9 @@ cython_debug/
 .DS_Store
 /frontend/.local/
 /frontend/node_modules/
+/submission/
+/energy_bot.db
+/energy_bot.db-*
 
 /data/raw/*
 !/data/raw/.gitkeep

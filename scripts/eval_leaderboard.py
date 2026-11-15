@@ -14,7 +14,6 @@ from backend.agent.model_output import parse_object
 from backend.core.leaderboard import LeaderboardConsultant
 from backend.core.proxy import ModelProxy
 from backend.core.runtime import ConsultantRuntime
-from submission.solution import Submission
 
 SCORES = {0, 0.25, 0.5, 0.75, 1}
 JUDGE = (
@@ -88,6 +87,12 @@ def main() -> None:
     parser.add_argument("--experiment", choices=("rerank", "answers", "coverage"), default="rerank",
                         help="Compare v3/v4 ranking, v4/v5 answers, or v5/v6 evidence coverage")
     args = parser.parse_args()
+    try:
+        from submission.solution import Submission
+    except ModuleNotFoundError as error:
+        if error.name not in {"submission", "submission.solution"}:
+            raise
+        parser.error("This evaluation requires the local submission/solution.py")
     cases = [json.loads(line) for line in args.cases.read_text(encoding="utf-8").splitlines() if line.strip()]
     if args.limit is not None and args.limit < 1:
         parser.error("--limit must be positive")
