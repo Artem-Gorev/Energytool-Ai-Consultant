@@ -1,7 +1,21 @@
 
 
 import os
+import math
 from dataclasses import dataclass
+
+
+def env(name: str, default: str = "") -> str:
+    value = os.getenv(name, "").strip()
+    return default if not value or value == name else value
+
+
+def number(name, default, lower, upper, kind=int):
+    try:
+        value = kind(env(name))
+        return max(lower, min(upper, value)) if math.isfinite(value) else default
+    except (ValueError, OverflowError):
+        return default
 
 
 @dataclass(frozen=True)

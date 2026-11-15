@@ -4,6 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
 from backend.agent.orchestrator import Orchestrator
@@ -19,12 +20,18 @@ async def lifespan(app: FastAPI):
     logging.getLogger("uvicorn.error").info("[API]: Starting Energytool backend")
     config = Config()
     logger = logging.getLogger("uvicorn.error")
-    proxy = ModelProxy(logger=logger)
-    if not all((proxy.base_url, proxy.api_key, proxy.model)):
-        raise RuntimeError("Set the platform's proxy URL, API key, and generation model")
+    proxy = ModelProxy(logger=logger, direct_providers=True)
+    proxy.validate_server_configuration()
     with TemporaryDirectory() as directory:
-        engine = ConsultantRuntime(proxy, Path(config.DATA_DIR) / "knowledge-base.zip",
-                                   logger=logger).create_engine(Path(directory))
+        data_dir = Path(config.DATA_DIR)
+        kb_path = data_dir / "knowledge-base.zip"
+        if not kb_path.is_file():
+            source = data_dir / "raw" / "knowledge-base"
+            if not source.is_dir():
+                raise RuntimeError(f"Knowledge base not found. Expected {kb_path} or {source}")
+            kb_path = source
+        logger.info("[API]: Loading knowledge base from %s", kb_path)
+        engine = ConsultantRuntime(proxy, kb_path, logger=logger).create_engine(Path(directory))
         repo = DBRepository(config.DB_PATH, logger=logger)
         app.state.repo = repo
         app.state.orchestrator = Orchestrator(engine, repo, config.HISTORY_LIMIT, logger=logger)
@@ -32,6 +39,11 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="MTS Energytool AI Consultant", lifespan=lifespan)
+
+
+@app.get("/", include_in_schema=False)
+def home() -> RedirectResponse:
+    return RedirectResponse(url=app.docs_url)
 
 
 class ChatRequest(BaseModel):
