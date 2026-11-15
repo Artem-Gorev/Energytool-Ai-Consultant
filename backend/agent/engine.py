@@ -61,7 +61,7 @@ class ConsultantEngine:
             return self._collect(turn, route)
         except (ValueError, RuntimeError, OSError) as exc:
             self.logger.warning("[CONSULTANT]: Turn failed (%s)", type(exc).__name__)
-            return TurnResult(TEMPORARY_ERROR, turn.state)
+            return TurnResult(TEMPORARY_ERROR, turn.state, failed=True)
 
     def _route(self, turn: TurnInput) -> dict[str, object]:
 
@@ -92,6 +92,7 @@ class ConsultantEngine:
             return TurnResult(
                 f"В базе Energytool нет сведений, чтобы ответить на этот вопрос. {OFFER}",
                 replace(state, lead_offered=True),
+                search_used=True,
             )
 
         payload = {
@@ -116,7 +117,10 @@ class ConsultantEngine:
         offer = result["offer_contact"]
         if not isinstance(ids, list) or not all(isinstance(item, str) for item in ids) or type(offer) is not bool:
             raise InvalidModelOutput("invalid_consultation_metadata")
-        known = {str(chunk["id"]): Source(chunk["id"], chunk["source"]) for chunk in chunks}
+        known = {
+            str(chunk["id"]): Source(chunk["id"], chunk["source"], chunk.get("title"), chunk.get("section"))
+            for chunk in chunks
+        }
         sources = tuple(known[item] for item in dict.fromkeys(ids) if item in known)
         if status == "answered":
             if not sources:
@@ -125,7 +129,7 @@ class ConsultantEngine:
         if status == "unavailable" or (status == "answered" and offer):
             answer = f"{answer} {OFFER}"
             state = replace(state, lead_offered=True)
-        return TurnResult(answer, state, sources)
+        return TurnResult(answer, state, sources, search_used=True, candidates=tuple(known.values()))
 
     def _collect(self, turn: TurnInput, route: dict[str, object]) -> TurnResult:
         self.logger.debug("[CONSULTANT]: ConsultantEngine._collect")
