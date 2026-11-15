@@ -190,6 +190,11 @@ cython_debug/
 #   option (not recommended) you can uncomment the following to ignore the entire idea folder.
 .idea/
 .DS_Store
+/frontend/.local/
+/frontend/node_modules/
+/submission/
+/energy_bot.db
+/energy_bot.db-*
 
 /data/raw/*
 !/data/raw/.gitkeep

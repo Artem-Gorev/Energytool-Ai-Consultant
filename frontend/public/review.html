@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Проверка демо — EnergyTool</title>
+  <link rel="icon" href="/assets/favicon.ico">
+  <link rel="stylesheet" href="/styles/site.css">
+  <link rel="stylesheet" href="/styles/review.css">
+  <script type="module" src="/modules/review.js"></script>
+</head>
+<body class="review-page">
+  <header class="review-header"><div class="container">
+    <a class="brand" href="/" aria-label="EnergyTool — главная"><img src="/assets/mts.svg" alt="" width="32" height="32"><span>ENERGYTOOL</span></a>
+    <a class="review-back" href="/">← На главную</a>
+  </div></header>
+  <main class="container review-main">
+    <div class="review-eye">ДЕМОНСТРАЦИЯ · ДОСТУП ДЛЯ ЖЮРИ</div>
+    <h1>Проверка консультаций</h1>
+    <p class="review-intro">Здесь можно посмотреть историю диалогов и сохранённые заявки.</p>
+    <form id="review-access" class="review-card review-access" hidden>
+      <h2>Вход для жюри</h2>
+      <p>Введите код доступа, который указан в терминале при запуске или задан в настройках проекта.</p>
+      <label for="review-key">Код доступа</label>
+      <input id="review-key" name="key" type="password" maxlength="128" autocomplete="off" required>
+      <p id="access-error" class="review-error" role="status" hidden></p>
+      <button class="review-primary" type="submit">Открыть историю</button>
+    </form>
+    <div class="review-state review-card" id="review-state" role="status">Загружаем данные…</div>
+    <section id="review-board" aria-label="История консультаций" hidden>
+      <div class="review-toolbar">
+        <div class="review-tabs" role="tablist" aria-label="Списки">
+          <button type="button" role="tab" id="review-dialogues" aria-selected="true" aria-controls="review-panel">Диалоги <span></span></button>
+          <button type="button" role="tab" id="review-leads" aria-selected="false" aria-controls="review-panel" tabindex="-1">Заявки <span></span></button>
+        </div>
+        <div class="review-tools"><button type="button" id="review-refresh">Обновить</button><button type="button" id="review-logout">Выйти</button></div>
+      </div>
+      <div class="review-layout" id="review-panel" role="tabpanel" aria-labelledby="review-dialogues">
+        <div class="review-card review-list" id="review-list"></div>
+        <article class="review-card review-details" id="review-details"></article>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

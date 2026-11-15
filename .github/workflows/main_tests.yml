@@ -19,13 +19,8 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install test dependencies
-        run: python -m pip install -r submission/requirements.txt pytest==8.4.2
+        run: python -m pip install -r requirements.txt pytest==8.4.2
       - name: Run main tests
         run: python -m pytest tests/
-      - name: Verify the submission archive
-        run: |
-          python -m submission.package --output "${RUNNER_TEMP}/energytool.zip"
-          python -m zipfile -t "${RUNNER_TEMP}/energytool.zip"
-          python -m zipfile -e "${RUNNER_TEMP}/energytool.zip" "${RUNNER_TEMP}/energytool"
-          cd "${RUNNER_TEMP}/energytool"
-          python -c "import solution, backend_app"
+      - name: Verify the backend entry point
+        run: python -c "from backend.app import app; assert app"

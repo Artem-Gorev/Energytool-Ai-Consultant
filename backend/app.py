@@ -7,7 +7,9 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
+from backend.agent.models import DependencyError
 from backend.agent.orchestrator import Orchestrator
+from backend.api.chat_routes import Identifier, api_error, review_allowed, router
 from backend.api.db_repository import DBRepository
 from backend.core.config import Config
 from backend.core.proxy import ModelProxy
@@ -39,6 +41,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="MTS Energytool AI Consultant", lifespan=lifespan)
+app.include_router(router)
 
 
 @app.get("/", include_in_schema=False)
@@ -50,6 +53,8 @@ class ChatRequest(BaseModel):
     client_token: str
     session_id: str | None = None
     text: str
+    request_id: Identifier | None = None
+    conversation_id: Identifier | None = None
 
 
 class NewDialogRequest(BaseModel):
@@ -60,14 +65,29 @@ class NewDialogRequest(BaseModel):
 @app.post("/api/chat")
 def chat(body: ChatRequest, request: Request):
     logging.getLogger("uvicorn.error").debug("[API]: chat")
+    if len(body.text) > 2000:
+        return api_error(400, "text_too_long")
     repo = request.app.state.repo
-    user_id = repo.get_or_create_user(body.client_token)
-    session_id = body.session_id or repo.create_session(user_id)
+    extended = body.request_id is not None or body.conversation_id is not None
     try:
-        answer = request.app.state.orchestrator.process_user_message(body.text, session_id, user_id)
+        if body.session_id:
+            user_id = repo.owned_session(body.client_token, body.session_id)
+        else:
+            user_id = repo.get_or_create_user(body.client_token)
+        response = repo.get_chat_response(user_id, body.request_id)
+        if response is None:
+            conversation_id = body.conversation_id or body.request_id
+            session_id = body.session_id or repo.create_session(user_id, conversation_id)
+            response = request.app.state.orchestrator.chat_turn(body.text, session_id, user_id, body.request_id)
     except LookupError as error:
+        if extended:
+            return api_error(410, "session_unavailable")
         raise HTTPException(status_code=404, detail=str(error)) from error
-    return {"answer": answer, "session_id": session_id}
+    except DependencyError:
+        return api_error(503, "consultant_unavailable")
+    if extended:
+        return response
+    return {"answer": response["answer"], "session_id": response["session_id"]}
 
 
 @app.post("/api/new-dialog")
@@ -83,6 +103,8 @@ def new_dialog(body: NewDialogRequest, request: Request):
 @app.get("/api/debug/{session_id}")
 def get_debug_info(session_id: str, request: Request):
     logging.getLogger("uvicorn.error").debug("[API]: get_debug_info")
+    if not review_allowed(request, required=False):
+        return api_error(401, "review_locked")
     repo = request.app.state.repo
     owner = repo.get_session_owner(session_id)
     if owner is None:
@@ -93,12 +115,16 @@ def get_debug_info(session_id: str, request: Request):
 @app.get("/api/admin/leads")
 def get_leads(request: Request):
     logging.getLogger("uvicorn.error").debug("[API]: get_leads")
+    if not review_allowed(request, required=False):
+        return api_error(401, "review_locked")
     return request.app.state.repo.get_leads()
 
 
 @app.get("/api/admin/user/{user_id}")
 def get_user_info(user_id: str, request: Request):
     logging.getLogger("uvicorn.error").debug("[API]: get_user_info")
+    if not review_allowed(request, required=False):
+        return api_error(401, "review_locked")
     user = request.app.state.repo.get_user(user_id)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")

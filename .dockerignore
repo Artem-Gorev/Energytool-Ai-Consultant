@@ -1,0 +1,7 @@
+**
+!frontend/
+!frontend/package.json
+!frontend/public/
+!frontend/public/**
+!frontend/server/
+!frontend/server/**

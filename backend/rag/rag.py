@@ -18,7 +18,10 @@ class RAGService:
         if found["low_confidence"]:
             return [], found["confidence_score"] or 0.0
         chunks: list[KnowledgeChunk] = [
-            {"id": doc["doc_id"], "text": f"{doc['heading']}\n{doc['text']}", "source": doc["source"]}
+            {
+                "id": doc["doc_id"], "text": f"{doc['heading']}\n{doc['text']}", "source": doc["source"],
+                "title": doc["title"], "section": doc["heading"],
+            }
             for doc in self.evidence.assemble(found["documents"], query)
         ]
         return chunks, found["confidence_score"] or 0.0

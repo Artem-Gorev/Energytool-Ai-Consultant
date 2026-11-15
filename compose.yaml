@@ -1,0 +1,15 @@
+services:
+  energytool:
+    build: .
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      PROJECT_API_URL: ${PROJECT_API_URL:-}
+      PROJECT_API_CONTRACT: ${PROJECT_API_CONTRACT:-draft}
+      PROJECT_API_TIMEOUT_MS: ${PROJECT_API_TIMEOUT_MS:-25000}
+      PROJECT_API_REVIEW_TOKEN: ${PROJECT_API_REVIEW_TOKEN:-}
+      REVIEW_ACCESS_KEY: ${REVIEW_ACCESS_KEY:-}
+    volumes:
+      - demo-data:/app/frontend/.local
+volumes:
+  demo-data:

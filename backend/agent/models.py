@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Literal, Protocol, TypedDict
+from typing import Literal, NotRequired, Protocol, TypedDict
 
 
 class Message(TypedDict):
@@ -11,6 +11,8 @@ class KnowledgeChunk(TypedDict):
     id: str | int
     text: str
     source: str
+    title: NotRequired[str]
+    section: NotRequired[str]
 
 
 class DependencyError(RuntimeError):
@@ -64,6 +66,8 @@ class TurnInput:
 class Source:
     chunk_id: str | int
     document: str
+    title: str | None = None
+    section: str | None = None
 
 
 @dataclass(frozen=True)
@@ -88,6 +92,9 @@ class TurnResult:
     state: DialogState
     sources: tuple[Source, ...] = ()
     lead: LeadCard | None = None
+    search_used: bool = False
+    candidates: tuple[Source, ...] = ()
+    failed: bool = False
 
     @property
     def word_count(self) -> int:
