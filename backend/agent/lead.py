@@ -4,9 +4,9 @@ import re
 from dataclasses import asdict
 from uuid import NAMESPACE_URL, uuid5
 
-from .model_output import InvalidModelOutput, parse_object, required_text
-from .models import Contacts, Consultation, LeadCard, LeadSummary, LLM, TurnInput
-from .prompts import SUMMARY
+from backend.agent.model_output import InvalidModelOutput, parse_object, required_text
+from backend.agent.models import Contacts, Consultation, LeadCard, LeadSummary, LLM, TurnInput
+from backend.agent.prompts import SUMMARY
 
 
 PHONE_FORMAT = re.compile(r"\+?[0-9() .\-\u00a0\u202f]+")
@@ -19,6 +19,10 @@ def merge_contacts(fields: dict[str, object], user_text: str, draft: Contacts) -
     for name in ("phone", "fio", "company"):
         candidate = fields[name]
         if candidate is None:
+            continue
+        # Optional identity fields must never invalidate an otherwise usable phone.
+        if name != "phone" and (not isinstance(candidate, str) or not candidate.strip()
+                                or candidate.strip() not in user_text):
             continue
         value = required_text(candidate)
         if value not in user_text:

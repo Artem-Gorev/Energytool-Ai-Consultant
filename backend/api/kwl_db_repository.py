@@ -13,6 +13,10 @@ class KWLDBRepository:
 
     def load_chunks(self, workspace: Path) -> dict:
         self.logger.debug("[KB]: KWLDBRepository.load_chunks")
+        source = self.kb_path if self.kb_path.is_dir() else self._extract_archive(workspace)
+        return {"corpus_hash": corpus_hash(source), "chunks": MarkdownChunker(logger=self.logger).build_chunks(source)}
+
+    def _extract_archive(self, workspace: Path) -> Path:
         source = workspace / "knowledge-base"
         source.mkdir()
         with ZipFile(self.kb_path) as archive:
@@ -25,5 +29,5 @@ class KWLDBRepository:
                 archive.extract(member, source)
         entries = list(source.iterdir())
         if len(entries) == 1 and entries[0].is_dir():
-            source = entries[0]
-        return {"corpus_hash": corpus_hash(source), "chunks": MarkdownChunker(logger=self.logger).build_chunks(source)}
+            return entries[0]
+        return source

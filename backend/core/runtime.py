@@ -4,9 +4,11 @@ import logging
 import json
 import math
 import os
+import time
 import urllib.error
 from functools import partial
 from pathlib import Path
+from threading import Event
 from zipfile import BadZipFile
 
 import numpy as np
@@ -14,9 +16,11 @@ import numpy as np
 from backend.agent.engine import ConsultantEngine
 from backend.api.kwl_db_repository import KWLDBRepository
 from backend.api.qwen_client import QwenClient
-from backend.core.proxy import ModelProxy
+from backend.core.proxy import CLOUDFLARE_QWEN, ModelProxy
+from backend.core.config import env, number
 from backend.rag.rag import RAGService
 from backend.rag.retriever import HybridRetriever
+from backend.rag.evidence import knowledge_rules
 
 
 class ConsultantRuntime:
@@ -25,10 +29,13 @@ class ConsultantRuntime:
         self.logger.debug("[RUNTIME]: ConsultantRuntime.__init__")
         self.proxy = proxy
         self.knowledge = KWLDBRepository(kb_path, logger=self.logger)
-        self.embedding_model = os.getenv("EMB_MODEL") or "baai/bge-m3"
-        self.top_k = min(30, max(1, int(os.getenv("TOP_K") or 4)))
-        self.reranker_model = os.getenv("RERANKER_MODEL", "qwen/qwen3-reranker-8b").strip()
-        self.reranker_top_n = max(self.top_k, min(30, int(os.getenv("RERANKER_TOP_N") or 12)))
+        self.embedding_model = proxy.embedding_model
+        self.top_k = number("TOP_K", 8, 1, 30)
+        reranker_default = "qwen/qwen3-reranker-8b" if proxy.base_url and proxy.api_key else ""
+        self.reranker_model = env("RERANKER_MODEL", reranker_default)
+        self.reranker_top_n = max(self.top_k, number("RERANKER_TOP_N", 12, 1, 30))
+        self.embedding_unavailable = Event()
+        self.reranker_unavailable = Event()
         threshold = os.getenv("RERANK_THRESHOLD")
         self.rerank_threshold = float(threshold) if threshold else None
         if self.rerank_threshold is not None and not math.isfinite(self.rerank_threshold):
@@ -36,17 +43,21 @@ class ConsultantRuntime:
 
     def _rerank(self, query: str, documents: list[str], *, timeout: float = 15) -> list[float] | None:
         self.logger.debug("[RUNTIME]: ConsultantRuntime._rerank")
+        if self.reranker_unavailable.is_set():
+            return None
         try:
             return self.proxy.rerank(self.reranker_model, query, documents, timeout=timeout)
         except urllib.error.HTTPError as error:
+            if error.code in {401, 403, 404, 405, 501}:
+                self.reranker_unavailable.set()
             self.logger.warning("[RUNTIME]: Reranker HTTP %s; keeping retrieval order", error.code)
         except (OSError, ValueError):
             self.logger.warning("[RUNTIME]: Reranker unavailable; keeping retrieval order")
         return None
 
-    def _encode(self, texts: list[str], *, quick: bool = False) -> np.ndarray:
+    def _encode(self, texts: list[str], *, quick: bool = False, timeout: float | None = None) -> np.ndarray:
         self.logger.debug("[RUNTIME]: ConsultantRuntime._encode")
-        vectors = self.proxy.embed(self.embedding_model, texts, timeout=2.0,
+        vectors = self.proxy.embed(self.embedding_model, texts, timeout=timeout or 2.0,
                                    attempts=1) if quick else self.proxy.embed(self.embedding_model, texts)
         vectors = np.asarray(vectors, dtype=np.float32)
         if vectors.ndim != 2 or vectors.shape[0] != len(texts):
@@ -59,16 +70,32 @@ class ConsultantRuntime:
     def _encode_query(self, query: str) -> np.ndarray | None:
         self.logger.debug("[RUNTIME]: ConsultantRuntime._encode_query")
         try:
-            return self._encode([query])[0]
+            return self._encode([self._query_input(query)])[0]
         except (OSError, ValueError):
             self.logger.warning("[RUNTIME]: Query embedding unavailable; using BM25")
             return None
 
-    def _build_index(self, workspace: Path, payload: dict) -> None:
+    def _query_input(self, query: str) -> str:
+        if self.embedding_model == CLOUDFLARE_QWEN:
+            return (
+                "Instruct: Retrieve relevant passages from an energy knowledge base to answer the question.\n"
+                f"Query:{query}"
+            )
+        return query
+
+    def _build_index(self, workspace: Path, payload: dict, *, budget_seconds: float | None = None) -> None:
         self.logger.debug("[RUNTIME]: ConsultantRuntime._build_index")
         chunks = payload["chunks"]
         texts = [f"{chunk['title']} / {chunk['heading']}\n{chunk['text']}" for chunk in chunks]
-        vectors = np.concatenate([self._encode(texts[start:start + 32]) for start in range(0, len(texts), 32)])
+        deadline = time.monotonic() + budget_seconds if budget_seconds is not None else None
+        batches = []
+        for start in range(0, len(texts), 32):
+            remaining = deadline - time.monotonic() if deadline is not None else None
+            if remaining is not None and remaining <= 0:
+                raise TimeoutError("Embedding index initialization budget exhausted")
+            batches.append(self._encode(texts[start:start + 32], quick=deadline is not None,
+                                        timeout=min(8.0, remaining) if remaining is not None else None))
+        vectors = np.concatenate(batches)
         np.save(workspace / "bge-m3.npy", vectors)
         meta = {"model": self.embedding_model, "corpus_hash": payload["corpus_hash"], "count": len(
             chunks), "dimension": vectors.shape[1]}
@@ -91,7 +118,10 @@ class ConsultantRuntime:
             return None
         if matrix.shape != (len(payload["chunks"]), 1024) or not np.isfinite(matrix).all():
             return None
-        return matrix
+        norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+        if not np.isfinite(norms).all() or (norms <= 0).any():
+            return None
+        return matrix / norms
 
     def create_retriever(
         self, workspace: Path, *, prebuilt_index: Path | None = None, batch: bool = False,
@@ -104,9 +134,13 @@ class ConsultantRuntime:
         chunks_path = workspace / "chunks.json"
         chunks_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         matrix = self._prebuilt_matrix(prebuilt_index, payload)
-        if not batch:
+        if matrix is not None:
+            self.logger.info("[RUNTIME]: Verified prebuilt index for %s passages", len(payload["chunks"]))
+        if not batch or (matrix is None and os.getenv("ENABLE_INDEX_BUILD", "1") == "1"):
             try:
-                self._build_index(workspace, payload)
+                self._build_index(workspace, payload, budget_seconds=30 if batch else None)
+            except urllib.error.HTTPError as error:
+                self.logger.warning("Embedding API returned HTTP %s during indexing; using BM25", error.code)
             except (OSError, ValueError):
                 self.logger.warning("[RUNTIME]: Proxy embeddings unavailable; using BM25")
         reranker = None
@@ -130,15 +164,23 @@ class ConsultantRuntime:
 
     def _encode_batch_query(self, query: str) -> np.ndarray | None:
         self.logger.debug("[RUNTIME]: ConsultantRuntime._encode_batch_query")
+        if self.embedding_unavailable.is_set():
+            return None
         try:
-            return self._encode([query], quick=True)[0]
+            return self._encode([self._query_input(query)], quick=True)[0]
+        except urllib.error.HTTPError as error:
+            if error.code in {401, 403, 404, 405, 501}:
+                self.embedding_unavailable.set()
+            return None
         except (OSError, ValueError):
             return None
 
     def create_engine(self, workspace: Path) -> ConsultantEngine:
         self.logger.debug("[RUNTIME]: ConsultantRuntime.create_engine")
+        retriever = self.create_retriever(workspace)
         return ConsultantEngine(
             QwenClient(self.proxy, logger=self.logger),
-            RAGService(self.create_retriever(workspace), self.top_k, logger=self.logger),
+            RAGService(retriever, self.top_k, logger=self.logger),
+            knowledge_rules=knowledge_rules(retriever.chunks),
             logger=self.logger,
         )
