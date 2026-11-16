@@ -70,7 +70,7 @@ class ConsultantRuntime:
     def _encode_query(self, query: str) -> np.ndarray | None:
         self.logger.debug("[RUNTIME]: ConsultantRuntime._encode_query")
         try:
-            return self._encode([self._query_input(query)])[0]
+            return self._encode([self._query_input(query)], quick=True, timeout=1.0)[0]
         except (OSError, ValueError):
             self.logger.warning("[RUNTIME]: Query embedding unavailable; using BM25")
             return None
@@ -138,7 +138,7 @@ class ConsultantRuntime:
             self.logger.info("[RUNTIME]: Verified prebuilt index for %s passages", len(payload["chunks"]))
         if not batch or (matrix is None and os.getenv("ENABLE_INDEX_BUILD", "1") == "1"):
             try:
-                self._build_index(workspace, payload, budget_seconds=30 if batch else None)
+                self._build_index(workspace, payload, budget_seconds=30)
             except urllib.error.HTTPError as error:
                 self.logger.warning("Embedding API returned HTTP %s during indexing; using BM25", error.code)
             except (OSError, ValueError):
@@ -148,7 +148,7 @@ class ConsultantRuntime:
             if batch and batch_rerank:
                 reranker = partial(self._rerank, timeout=3)
             elif not batch:
-                reranker = self._rerank
+                reranker = partial(self._rerank, timeout=1.0)
         return HybridRetriever(
             workspace,
             chunks_path=chunks_path,

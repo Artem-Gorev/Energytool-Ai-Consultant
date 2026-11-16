@@ -1,11 +1,13 @@
 import json
 import logging
 import re
+from collections.abc import Iterable
 from dataclasses import replace
+from urllib.parse import unquote
 
 from .lead import build_lead, merge_contacts
 from .model_output import InvalidModelOutput, parse_object, required_text
-from .models import Consultation, Contacts, LLM, Retriever, Source, TurnInput, TurnResult
+from .models import Consultation, Contacts, DependencyTimeout, LLM, Retriever, Source, TurnInput, TurnResult
 from .prompts import CONSULTANT, ROUTER
 
 
@@ -23,6 +25,8 @@ OFFER = "Хотите, чтобы с вами связался специали�
 ASK_CONTACT = "Напишите номер телефона. ФИО и название компании можно указать по желанию."
 LEAD_READY = "Контакт получен."
 BARE_YES = re.compile(r"(?:да|ага|угу|согласен|согласна)[.! ]*", re.IGNORECASE)
+TOPIC_SWITCH = re.compile(r"\b(?:другой вопрос|сменим тему|перейд[её]м к|теперь (?:про|о|об))\b", re.IGNORECASE)
+SOURCE_REFERENCE = re.compile(r"https?://|\b[\w-]+\.(?:md|txt|pdf|docx|xlsx|csv)\b")
 
 
 class ConsultantEngine:
@@ -47,18 +51,28 @@ class ConsultantEngine:
             if action == "consult":
                 return self._consult(turn, required_text(route["query"]))
             if action == "clarify":
-                return TurnResult(required_text(route["reply"]), replace(turn.state, lead_offered=False))
+                topic = route.get("need")
+                current = turn.state.consultation
+                if topic is not None or TOPIC_SWITCH.search(turn.text):
+                    need = required_text(topic) if topic is not None else turn.text.strip()
+                    current = Consultation(turn.text, need)
+                return TurnResult(
+                    _client_text(route["reply"]), replace(turn.state, consultation=current, lead_offered=False),
+                )
             if action == "out_of_scope":
                 return TurnResult(
-                    "Я консультирую по решениям Energytool. Расскажите, какая задача у вашего объекта.",
-                    replace(turn.state, lead_offered=False),
+                    f"Этот вопрос вне моей компетенции. Я консультирую по решениям Energytool. {OFFER}",
+                    replace(turn.state, lead_offered=True),
                 )
             if action == "cancel_lead":
                 return TurnResult(
                     "Хорошо. Чем ещё могу помочь?",
                     replace(turn.state, draft=None, lead_offered=False),
+                    lead_cancelled=True,
                 )
             return self._collect(turn, route)
+        except DependencyTimeout:
+            raise
         except (ValueError, RuntimeError, OSError) as exc:
             self.logger.warning("[CONSULTANT]: Turn failed (%s)", type(exc).__name__)
             return TurnResult(TEMPORARY_ERROR, turn.state, failed=True)
@@ -75,7 +89,10 @@ class ConsultantEngine:
         }
         route = parse_object(self.llm.generate(ROUTER, json.dumps(payload, ensure_ascii=False), list(turn.history)))
         action = required_text(route.get("action"))
-        if action not in ROUTE_FIELDS or route.keys() - {"action"} != ROUTE_FIELDS[action]:
+        fields = route.keys() - {"action"}
+        if action == "clarify":
+            fields -= {"need"}
+        if action not in ROUTE_FIELDS or fields != ROUTE_FIELDS[action]:
             raise InvalidModelOutput("invalid_route")
         if action == "collect_lead" and turn.state.draft is None:
             raise InvalidModelOutput("missing_contact_draft")
@@ -109,9 +126,7 @@ class ConsultantEngine:
         status = required_text(result["status"])
         if status not in {"answered", "clarify", "unavailable"}:
             raise InvalidModelOutput("invalid_consultation_status")
-        answer = required_text(result["answer"])
-        if any(_contains_source(answer, chunk["source"]) for chunk in chunks):
-            raise InvalidModelOutput("source_in_client_text")
+        answer = _client_text(result["answer"], (chunk["source"] for chunk in chunks))
 
         ids = result["source_ids"]
         offer = result["offer_contact"]
@@ -122,6 +137,8 @@ class ConsultantEngine:
             for chunk in chunks
         }
         sources = tuple(known[item] for item in dict.fromkeys(ids) if item in known)
+        excerpts = {str(chunk["id"]): chunk["text"] for chunk in chunks}
+        sources = tuple(replace(source, excerpt=excerpts[str(source.chunk_id)]) for source in sources)
         if status == "answered":
             if not sources:
                 raise InvalidModelOutput("answer_without_sources")
@@ -141,8 +158,9 @@ class ConsultantEngine:
         return TurnResult(LEAD_READY, replace(turn.state, draft=None, lead_offered=False), lead=card)
 
 
-def _contains_source(answer: str, source: str) -> bool:
-
-    logging.getLogger(__name__).debug("[CONSULTANT]: _contains_source")
-    is_file_or_path = "/" in source or re.search(r"\.[a-z0-9]{2,6}$", source, re.IGNORECASE)
-    return bool(is_file_or_path and source.casefold() in answer.casefold())
+def _client_text(value: object, sources: Iterable[str] = ()) -> str:
+    answer = required_text(value)
+    decoded = unquote(answer).casefold()
+    if SOURCE_REFERENCE.search(decoded) or any("/" in source and source.casefold() in decoded for source in sources):
+        raise InvalidModelOutput("source_in_client_text")
+    return answer

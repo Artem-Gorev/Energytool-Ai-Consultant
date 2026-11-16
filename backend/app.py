@@ -7,12 +7,12 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
-from backend.agent.models import DependencyError
+from backend.agent.models import DependencyError, DependencyTimeout, RequestConflict
 from backend.agent.orchestrator import Orchestrator
 from backend.api.chat_routes import Identifier, api_error, review_allowed, router
 from backend.api.db_repository import DBRepository
 from backend.core.config import Config
-from backend.core.proxy import ModelProxy
+from backend.core.proxy import ModelProxy, model_turn_budget
 from backend.core.runtime import ConsultantRuntime
 
 
@@ -49,6 +49,11 @@ def home() -> RedirectResponse:
     return RedirectResponse(url=app.docs_url)
 
 
+@app.get("/health", include_in_schema=False)
+def health():
+    return {"status": "ok"}
+
+
 class ChatRequest(BaseModel):
     client_token: str
     session_id: str | None = None
@@ -58,8 +63,8 @@ class ChatRequest(BaseModel):
 
 
 class NewDialogRequest(BaseModel):
-    session_id: str
-    client_token: str | None = None
+    session_id: Identifier
+    client_token: Identifier
 
 
 @app.post("/api/chat")
@@ -70,19 +75,27 @@ def chat(body: ChatRequest, request: Request):
     repo = request.app.state.repo
     extended = body.request_id is not None or body.conversation_id is not None
     try:
+        conversation_id = None
         if body.session_id:
             user_id = repo.owned_session(body.client_token, body.session_id)
         else:
             user_id = repo.get_or_create_user(body.client_token)
-        response = repo.get_chat_response(user_id, body.request_id)
-        if response is None:
             conversation_id = body.conversation_id or body.request_id
+        response = repo.get_chat_response(
+            user_id, body.request_id, text=body.text, session_id=body.session_id, conversation_id=conversation_id,
+        )
+        if response is None:
             session_id = body.session_id or repo.create_session(user_id, conversation_id)
-            response = request.app.state.orchestrator.chat_turn(body.text, session_id, user_id, body.request_id)
+            with model_turn_budget():
+                response = request.app.state.orchestrator.chat_turn(body.text, session_id, user_id, body.request_id)
+    except RequestConflict:
+        return api_error(409, "request_id_conflict")
     except LookupError as error:
         if extended:
             return api_error(410, "session_unavailable")
         raise HTTPException(status_code=404, detail=str(error)) from error
+    except DependencyTimeout:
+        return api_error(504, "consultant_timeout")
     except DependencyError:
         return api_error(503, "consultant_unavailable")
     if extended:
@@ -103,7 +116,7 @@ def new_dialog(body: NewDialogRequest, request: Request):
 @app.get("/api/debug/{session_id}")
 def get_debug_info(session_id: str, request: Request):
     logging.getLogger("uvicorn.error").debug("[API]: get_debug_info")
-    if not review_allowed(request, required=False):
+    if not review_allowed(request):
         return api_error(401, "review_locked")
     repo = request.app.state.repo
     owner = repo.get_session_owner(session_id)
@@ -115,7 +128,7 @@ def get_debug_info(session_id: str, request: Request):
 @app.get("/api/admin/leads")
 def get_leads(request: Request):
     logging.getLogger("uvicorn.error").debug("[API]: get_leads")
-    if not review_allowed(request, required=False):
+    if not review_allowed(request):
         return api_error(401, "review_locked")
     return request.app.state.repo.get_leads()
 
@@ -123,7 +136,7 @@ def get_leads(request: Request):
 @app.get("/api/admin/user/{user_id}")
 def get_user_info(user_id: str, request: Request):
     logging.getLogger("uvicorn.error").debug("[API]: get_user_info")
-    if not review_allowed(request, required=False):
+    if not review_allowed(request):
         return api_error(401, "review_locked")
     user = request.app.state.repo.get_user(user_id)
     if user is None:

@@ -189,12 +189,24 @@ class ConsultantEngineTests(unittest.TestCase):
         self.assertIsNone(result.lead)
 
     def test_filename_cannot_leak_in_answer(self):
-        engine = self.engine({"action": "consult", "query": "Учёт в СНТ"}, {
-            **ANSWER, "answer": "Посмотрите документ SNT.MD.",
-        })
-        result = engine.process(TurnInput("s", "1", "Как наладить учёт?"))
-        self.assertIn("временная ошибка", result.text)
-        self.assertNotIn("snt.md", result.text.casefold())
+        for answer in ("Посмотрите документ SNT.MD.", "[Подробности](https://example.test/other/SNT%2Emd)"):
+            with self.subTest(answer=answer):
+                engine = self.engine({"action": "consult", "query": "Учёт в СНТ"}, {**ANSWER, "answer": answer})
+                result = engine.process(TurnInput("s", "1", "Как наладить учёт?"))
+                self.assertEqual(result.text, "Возникла временная ошибка. Пожалуйста, попробуйте ещё раз.")
+
+    def test_summary_uses_topic_from_clarification_and_accepts_normalized_phone(self):
+        engine = self.engine(
+            {"action": "consult", "query": "Потери"}, ANSWER,
+            {"action": "clarify", "reply": "Сколько участков?", "need": "Наладить учёт в СНТ"},
+            contact("start_lead", phone="+79001234567"), TimeoutError(),
+        )
+        previous = engine.process(TurnInput("s", "1", "Как найти потери?"))
+        changed = engine.process(TurnInput("s", "2", "Как организовать учёт в СНТ?", state=previous.state))
+        saved = engine.process(TurnInput("s", "3", "Позвоните по 8 (900) 123-45-67.", state=changed.state))
+        self.assertEqual(saved.lead.summary.need, "Наладить учёт в СНТ")
+        self.assertEqual(saved.lead.contacts.phone, "+79001234567")
+        self.assertEqual(saved.lead.summary.recommendations, ())
 
 
 if __name__ == "__main__":

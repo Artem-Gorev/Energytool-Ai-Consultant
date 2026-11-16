@@ -71,20 +71,36 @@ class BM25:
         self.k1, self.b = k1, b
         self.df = Counter(word for doc in self.documents for word in doc)
 
+    def _idf(self, term: str) -> float:
+        frequency = self.df[term]
+        return math.log(1 + (len(self.documents) - frequency + 0.5) / (frequency + 0.5))
+
+    def has_evidence(self, query: str, documents: list[dict]) -> bool:
+        terms = {term for term in tokenize(query) if len(term) > 2 and not term.isdecimal()}
+        weights = {term: self._idf(term) for term in terms}
+        total = sum(weights.values())
+        covered = sum(weights[term] for term in terms.intersection(self.df))
+        if not total or covered / total < 0.36:
+            return False
+        for document in documents:
+            matched = terms.intersection(tokenize(f"{document['title']} {format_passage(document)}"))
+            if sum(weights[term] for term in matched) / total >= 0.10:
+                return True
+        return False
+
     def search(self, query: str, limit: int) -> list[tuple[int, float]]:
         self.logger.debug("[RAG]: BM25.search")
         terms = sorted(set(tokenize(query)))
-        count = len(self.documents)
+        weights = {term: self._idf(term) for term in terms}
         scores = []
         for i, doc in enumerate(self.documents):
             score = 0.0
             for term in terms:
                 frequency = doc.get(term, 0)
                 if frequency:
-                    idf = math.log(1 + (count - self.df[term] + 0.5) / (self.df[term] + 0.5))
                     denominator = frequency + self.k1 * \
                         (1 - self.b + self.b * self.lengths[i] / max(self.avg_length, 1))
-                    score += idf * frequency * (self.k1 + 1) / denominator
+                    score += weights[term] * frequency * (self.k1 + 1) / denominator
             if score > 0:
                 scores.append((i, score))
         return sorted(scores, key=lambda item: item[1], reverse=True)[:limit]

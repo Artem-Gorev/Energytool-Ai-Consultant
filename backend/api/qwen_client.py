@@ -3,9 +3,9 @@ from __future__ import annotations
 import logging
 import urllib.error
 
-from backend.agent.models import Message
+from backend.agent.models import DependencyTimeout, Message
 from backend.api.llm_client import LLMClient
-from backend.core.proxy import GIGACHAT_CHAT_URL, GIGACHAT_OAUTH_URL, ModelProxy
+from backend.core.proxy import DeadlineExceeded, GIGACHAT_CHAT_URL, GIGACHAT_OAUTH_URL, ModelProxy
 
 
 class QwenClient(LLMClient):
@@ -22,6 +22,8 @@ class QwenClient(LLMClient):
                 *(history or []),
                 {"role": "user", "content": user_prompt},
             ])
+        except DeadlineExceeded as error:
+            raise DependencyTimeout("Consultant time budget exhausted") from error
         except urllib.error.HTTPError as error:
             stage = {
                 GIGACHAT_OAUTH_URL: "GigaChat OAuth",

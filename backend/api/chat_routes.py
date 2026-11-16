@@ -1,6 +1,5 @@
 import json
 import os
-import re
 from collections import defaultdict
 from datetime import datetime, timezone
 from hmac import compare_digest
@@ -10,8 +9,9 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, StringConstraints
 
-from backend.agent.lead import PHONE_FORMAT
+from backend.agent.lead import normalize_phone
 from backend.agent.models import Contacts
+from backend.core.proxy import model_turn_budget
 
 router = APIRouter(prefix="/api")
 Identifier = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_-]{1,100}$")]
@@ -37,10 +37,10 @@ def api_error(status: int, code: str) -> JSONResponse:
     return JSONResponse({"error": {"code": code}}, status_code=status)
 
 
-def review_allowed(request: Request, *, required: bool = True) -> bool:
+def review_allowed(request: Request) -> bool:
     token = os.getenv("PROJECT_API_REVIEW_TOKEN", "")
     if not token:
-        return not required
+        return False
     expected = f"Bearer {token}".encode()
     return compare_digest(request.headers.get("authorization", "").encode(), expected)
 
@@ -108,26 +108,11 @@ def delete_history(body: SessionRequest, request: Request):
     return {"status": "deleted"}
 
 
-def normalize_phone(value: str | None) -> str | None:
-    cleaned = (value or "").strip()
-    if not PHONE_FORMAT.fullmatch(cleaned):
-        return None
-    digits = re.sub(r"[^0-9]", "", cleaned)
-    if not 10 <= len(digits) <= 15:
-        return None
-    if cleaned.startswith("+"):
-        return "+" + digits
-    if len(digits) == 10:
-        return "+7" + digits
-    if len(digits) == 11 and digits.startswith("8"):
-        return "+7" + digits[1:]
-    return "+" + digits
-
-
 def resolve_lead(body: LeadRequest, request: Request, contacts: Contacts | None):
     try:
         user_id = request.app.state.repo.owned_session(body.client_token, body.session_id)
-        return request.app.state.orchestrator.resolve_lead(body.session_id, user_id, body.request_id, contacts)
+        with model_turn_budget():
+            return request.app.state.orchestrator.resolve_lead(body.session_id, user_id, body.request_id, contacts)
     except LookupError:
         return api_error(410, "session_unavailable")
     except ValueError:

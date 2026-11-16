@@ -46,7 +46,7 @@ const envNumber = (value, fallback, min, max) => {
 export async function createApp(env = process.env) {
   const mode = env.PROJECT_API_URL ? 'live' : 'demo';
   const delay = envNumber(env.DEMO_DELAY_MS, 850, 0, 30000);
-  const timeout = envNumber(env.PROJECT_API_TIMEOUT_MS, 25000, 100, 27000);
+  const timeout = envNumber(env.PROJECT_API_TIMEOUT_MS, 9000, 100, 27000);
   const maxChars = 2000;
   const reviewKey = env.REVIEW_ACCESS_KEY || randomBytes(7).toString('hex');
   const secret = randomBytes(32);

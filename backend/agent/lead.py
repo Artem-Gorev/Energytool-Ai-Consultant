@@ -10,7 +10,23 @@ from backend.agent.prompts import SUMMARY
 
 
 PHONE_FORMAT = re.compile(r"\+?[0-9() .\-\u00a0\u202f]+")
+PHONE_IN_MESSAGE = re.compile(r"(?<![\w+])\+?[0-9][0-9() .\-\u00a0\u202f]*(?!\w)")
 SUMMARY_FIELDS = {"need", "details", "recommendations", "open_questions"}
+
+
+def normalize_phone(value: str | None) -> str | None:
+    cleaned = (value or "").strip()
+    if not PHONE_FORMAT.fullmatch(cleaned):
+        return None
+    digits = re.sub(r"[^0-9]", "", cleaned)
+    if not 10 <= len(digits) <= 15:
+        return None
+    if not cleaned.startswith("+"):
+        if len(digits) == 10:
+            digits = "7" + digits
+        elif len(digits) == 11 and digits.startswith("8"):
+            digits = "7" + digits[1:]
+    return "+" + digits
 
 
 def merge_contacts(fields: dict[str, object], user_text: str, draft: Contacts) -> Contacts:
@@ -24,16 +40,15 @@ def merge_contacts(fields: dict[str, object], user_text: str, draft: Contacts) -
                                 or candidate.strip() not in user_text):
             continue
         value = required_text(candidate)
-        if value not in user_text:
-            raise InvalidModelOutput("contact_not_in_current_message")
         if name != "phone" and len(value) <= 200 and any(c.isalpha() for c in value):
             values[name] = value
         if name == "phone":
-            if not PHONE_FORMAT.fullmatch(value):
+            phone = normalize_phone(value)
+            if phone is None:
                 continue
-            digits = re.sub(r"[^0-9]", "", value)
-            if 10 <= len(digits) <= 15 and len(set(digits)) > 1:
-                values[name] = ("+" if value.startswith("+") else "") + digits
+            if phone not in {normalize_phone(match.group()) for match in PHONE_IN_MESSAGE.finditer(user_text)}:
+                raise InvalidModelOutput("contact_not_in_current_message")
+            values[name] = phone
     return Contacts(**(asdict(draft) | values))
 
 

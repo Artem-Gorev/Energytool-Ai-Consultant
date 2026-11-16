@@ -5,3 +5,11 @@
 !frontend/public/**
 !frontend/server/
 !frontend/server/**
+!docker/
+!docker/requirements.txt
+!backend/
+!backend/**
+**/__pycache__/
+**/.env
+**/.env.*
+**/.git/

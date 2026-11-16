@@ -26,6 +26,11 @@ export function projectApi(base, contract, timeout, reviewToken) {
     if (response.status === 410 || data?.error?.code === 'session_unavailable') throw new HttpError(410, 'session_unavailable');
     if (route.startsWith('/chat/history') && [404, 405, 501].includes(response.status)) throw new HttpError(501, 'not_supported');
     if (response.status === 429) throw new HttpError(429, 'rate_limit');
+    if (response.status === 409 && ['lead_not_requested', 'request_id_conflict'].includes(data?.error?.code)) {
+      throw new HttpError(409, data.error.code);
+    }
+    if (response.status === 504 && data?.error?.code === 'consultant_timeout') throw new HttpError(504, data.error.code);
+    if (response.status === 503 && data?.error?.code === 'consultant_unavailable') throw new HttpError(503, data.error.code);
     if (data?.error?.code === 'phone_invalid' && response.status === 422) throw new HttpError(422, 'phone_invalid');
     if (data?.error?.code === 'text_too_long' && response.status === 400) throw new HttpError(400, 'text_too_long');
     if (!response.ok || !data || typeof data !== 'object') throw new HttpError(502, 'project_api_failed');

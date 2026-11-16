@@ -7,7 +7,7 @@ from typing import Optional
 from contextlib import closing, contextmanager
 from dataclasses import asdict, replace
 
-from backend.agent.models import Consultation, Contacts, DialogState, LeadCard, Source, TurnResult
+from backend.agent.models import Consultation, Contacts, DialogState, LeadCard, RequestConflict, Source, TurnResult
 
 
 class DBRepository:
@@ -265,23 +265,41 @@ class DBRepository:
             (session_id, json.dumps(asdict(state), ensure_ascii=False)),
         )
 
-    def get_chat_response(self, user_id: str, request_id: str | None) -> dict | None:
+    def get_chat_response(
+        self, user_id: str, request_id: str | None, *, text: str | None = None,
+        session_id: str | None = None, conversation_id: str | None = None,
+    ) -> dict | None:
         if request_id is None:
             return None
         with self._get_connection() as conn:
-            return self._chat_response(conn, user_id, request_id)
+            return self._chat_response(conn, user_id, request_id, text, session_id, conversation_id)
 
-    def _chat_response(self, conn, user_id: str, request_id: str | None) -> dict | None:
+    def _chat_response(
+        self, conn, user_id: str, request_id: str | None, text: str | None, session_id: str | None,
+        conversation_id: str | None = None,
+    ) -> dict | None:
         if request_id is None:
             return None
         row = conn.execute(
-            "SELECT response FROM chat_turns WHERE user_id = ? AND request_id = ?", (user_id, request_id),
+            "SELECT t.response, m.session_id, "
+            "(SELECT content FROM messages WHERE session_id = m.session_id AND id < m.id AND role = 'user' "
+            "ORDER BY id DESC LIMIT 1) AS user_text "
+            "FROM chat_turns t JOIN messages m ON m.id = t.message_id WHERE t.user_id = ? AND t.request_id = ?",
+            (user_id, request_id),
         ).fetchone()
         if row is None:
             return None
-        response = json.loads(row["response"])
-        self.require_active(conn, response["session_id"], user_id)
-        return response
+        if conversation_id is not None:
+            conversation = conn.execute(
+                "SELECT session_id FROM chat_conversations WHERE user_id = ? AND conversation_id = ?",
+                (user_id, conversation_id),
+            ).fetchone()
+            if conversation is None or conversation["session_id"] != row["session_id"]:
+                raise RequestConflict("request_id_conflict")
+        if (session_id is not None and session_id != row["session_id"]) or (text is not None and text != row["user_text"]):
+            raise RequestConflict("request_id_conflict")
+        self.require_active(conn, row["session_id"], user_id)
+        return json.loads(row["response"])
 
     def _lead_id(self, conn, session_id: str) -> str | None:
         row = conn.execute("SELECT id FROM leads WHERE session_id = ? ORDER BY id LIMIT 1", (session_id,)).fetchone()
@@ -312,7 +330,10 @@ class DBRepository:
         return str(lead_id)
 
     def _source_data(self, source: Source) -> dict:
-        return {"title": source.title or source.document, "section": source.section}
+        data = {"title": source.title or source.document, "section": source.section}
+        if source.excerpt:
+            data["excerpt"] = source.excerpt[:800]
+        return data
 
     def save_turn(
         self, session_id: str, user_id: str, text: str, result: TurnResult, latency_ms: int,
@@ -322,7 +343,7 @@ class DBRepository:
         with self._lock, self._get_connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             self.require_active(conn, session_id, user_id)
-            prior = self._chat_response(conn, user_id, request_id)
+            prior = self._chat_response(conn, user_id, request_id, text, session_id)
             if prior is not None:
                 return prior
             lead_id = self._lead_id(conn, session_id)
@@ -347,6 +368,8 @@ class DBRepository:
             }
             if lead_id and (result.lead or result.state.draft):
                 response["action"] = {"type": "lead_created", "lead_id": lead_id}
+            elif result.lead_cancelled:
+                response["action"] = {"type": "lead_cancelled"}
             elif state.draft is not None:
                 response["action"] = {"type": "open_lead_form"}
             elif state.lead_offered:

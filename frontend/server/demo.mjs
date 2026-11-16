@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { normalizePhone } from '../public/modules/phone.js';
 
@@ -62,6 +62,7 @@ function classify(text) {
 }
 const consent = /(?:^|\s)(?:хочу (?:оставить|оформить) заявку|оставить заявку|оформим заявку|позвоните|перезвоните|свяжитесь со мной|нужен (?:менеджер|специалист))|^(?:да|согласен|согласна|оставлю)[.!\s]*$/iu;
 const outside = /погод|пицц|рецепт|анекдот|код на (?:python|питон)|стих|футбол|президент|валют/iu;
+const cancelLead = /^(?:передумал[аи]?|(?:отмени(?:те|ть)|не (?:нужна|хочу оформлять)) заявку)[.!\s]*$/iu;
 const forbiddenDetail = /(?:точн\S* цен|сколько стоит|стои\S* в рублях|процент\S* эконом|гарант\S* эконом|за сколько окуп|пошагов\S* настрой|как настроить сч[её]тчик)/iu;
 
 const validId = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value);
@@ -84,9 +85,18 @@ function activeSession(draft, sessionId, token) {
   return session;
 }
 
-function chatReply(draft, key, token) {
-  const reply = draft.requests[key];
-  if (reply) activeSession(draft, reply.session_id, token);
+function chatReply(draft, key, token, body, text, textHash, conversationKey) {
+  const saved = draft.requests[key];
+  if (!saved) return;
+  const reply = saved.reply ?? saved;
+  const session = activeSession(draft, reply.session_id, token);
+  const previousMatch = saved.textHash === undefined
+    ? session.messages[session.messages.findIndex(message => message.id === reply.message_id) - 1]?.text === text
+    : saved.textHash === textHash;
+  const sessionMatches = body.session_id != null
+    ? body.session_id === reply.session_id
+    : !body.conversation_id || draft.conversations[conversationKey] === reply.session_id;
+  if (!previousMatch || !sessionMatches) throw new HttpError(409, 'request_id_conflict');
   return reply;
 }
 
@@ -123,6 +133,11 @@ function saveLead(draft, session, contact) {
   return lead;
 }
 function respond(draft, session, text) {
+  if (cancelLead.test(text) && (session.form_open || session.offer_message_id)) {
+    session.stage = 'cancelled';
+    session.form_open = false;
+    return { answer: 'Продолжаем без заявки. Можете задать следующий вопрос.', action: { type: 'lead_cancelled' } };
+  }
   const phone = normalizePhone(text);
   if (phone) {
     if (session.lead_id) return { answer: 'Заявка уже сохранена. Можете продолжить разговор.', action: { type: 'lead_created', lead_id: session.lead_id }, redacted: true };
@@ -138,7 +153,13 @@ function respond(draft, session, text) {
     session.form_open = true;
     return { answer: 'Хорошо. Для заявки достаточно телефона; имя и компанию можно не указывать.', action: { type: 'open_lead_form' } };
   }
-  if (outside.test(text)) return { answer: 'Я помогаю с задачами EnergyTool. Можем обсудить расходы на электроэнергию, сбор показаний или поиск потерь.' };
+  if (outside.test(text)) {
+    if (!session.lead_id && !session.form_open) session.stage = 'offer';
+    return {
+      answer: 'Я помогаю с задачами EnergyTool. По этому вопросу у меня нет сведений. Если у вас есть задача по электроэнергии, могу предложить связь со специалистом.',
+      action: session.lead_id || session.form_open ? undefined : { type: 'offer_lead' }
+    };
+  }
 
   const inferred = classify(text);
   const target = session.topic && session.stage === 'clarify' && inferred === 'accounting' && !/отдельно|другой вопрос|сменим тем/iu.test(text) ? session.topic : inferred;
@@ -195,14 +216,16 @@ export function demoHandlers(store, delay) {
     if (text.length > 2000) throw new HttpError(400, 'text_too_long');
     if (body.conversation_id !== undefined && !validId(body.conversation_id)) throw new HttpError(400, 'invalid_request');
     const key = reqKey(token, req, 'chat');
-    const known = store.read(d => chatReply(d, key, token));
+    const conversationKey = reqKey(token, body.conversation_id, 'conversation');
+    const textHash = createHash('sha256').update(text).digest('hex');
+    const replay = draft => chatReply(draft, key, token, body, text, textHash, conversationKey);
+    const known = store.read(replay);
     if (known) return known;
     await setTimeout(delay);
     return store.change(draft => {
-      const known = chatReply(draft, key, token);
+      const known = replay(draft);
       if (known) return known;
       let s;
-      const conversationKey = reqKey(token, body.conversation_id, 'conversation');
       if (body.session_id != null) s = activeSession(draft, body.session_id, token);
       else if (body.conversation_id && draft.conversations[conversationKey]) {
         s = activeSession(draft, draft.conversations[conversationKey], token);
@@ -220,12 +243,14 @@ export function demoHandlers(store, delay) {
       };
       const response = pushMessage(s, 'assistant', result.answer, { debug });
       if (result.action?.type === 'offer_lead') s.offer_message_id = response.id;
-      if (result.action?.type === 'open_lead_form' || result.action?.type === 'lead_created') delete s.offer_message_id;
+      if (['open_lead_form', 'lead_created', 'lead_cancelled'].includes(result.action?.type)) delete s.offer_message_id;
       if (result.action?.type === 'lead_created') s.lead_message_id ??= response.id;
-      return draft.requests[key] = {
+      const reply = {
         session_id: s.id, message_id: response.id, created_at: response.created_at,
         answer: result.answer, action: result.action, debug
       };
+      draft.requests[key] = { reply, textHash };
+      return reply;
     });
   }
 

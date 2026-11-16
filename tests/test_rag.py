@@ -6,6 +6,7 @@ from pathlib import Path
 from backend.core.engine import CoreEngine, query_from_history
 from backend.rag.chunker import build_chunks, corpus_hash
 from backend.rag.retriever import HybridRetriever
+from backend.rag.rag import RAGService
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -87,6 +88,10 @@ class PortablePipelineTests(unittest.TestCase):
                 root), "chunks": chunks}, ensure_ascii=False), encoding="utf-8")
             result = HybridRetriever(Path(temporary) / "index", chunks_path=processed).search("СНТ показания приборов")
             self.assertEqual(result["documents"][0]["source"], "20-products/22-askue.md")
+            fallback = RAGService(HybridRetriever(Path(temporary) / "index", chunks_path=processed), top_k=4)
+            self.assertTrue(fallback.retrieve("СНТ показания приборов")[0])
+            self.assertEqual(fallback.retrieve("Есть ли MQTT 5.0 в платформе учёта?")[0], [])
+            self.assertEqual(fallback.retrieve("Какого цвета планета Нептун?")[0], [])
 
             calls = []
 

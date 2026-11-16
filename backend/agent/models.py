@@ -19,6 +19,14 @@ class DependencyError(RuntimeError):
     pass
 
 
+class DependencyTimeout(DependencyError):
+    pass
+
+
+class RequestConflict(ValueError):
+    pass
+
+
 class LLM(Protocol):
     def generate(
         self,
@@ -68,6 +76,7 @@ class Source:
     document: str
     title: str | None = None
     section: str | None = None
+    excerpt: str | None = None
 
 
 @dataclass(frozen=True)
@@ -95,6 +104,7 @@ class TurnResult:
     search_used: bool = False
     candidates: tuple[Source, ...] = ()
     failed: bool = False
+    lead_cancelled: bool = False
 
     @property
     def word_count(self) -> int:

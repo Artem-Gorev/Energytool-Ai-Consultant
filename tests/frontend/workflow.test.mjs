@@ -166,3 +166,34 @@ test('Draft upstream receives only the documented fields; history and contacts c
   assert.equal((await send('/review', undefined, { headers:{ cookie:auth.res.headers.get('set-cookie').split(';')[0] }})).res.status, 501);
   assert.equal(sent.length, 1);
 });
+
+test('Extended proxy preserves chat actions and actionable errors', async t => {
+  const upstream = await serve(createServer(async (req, res) => {
+    const parts = [];
+    for await (const chunk of req) parts.push(chunk);
+    const body = JSON.parse(Buffer.concat(parts).toString());
+    res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/api/lead') {
+      res.statusCode = 409;
+      return res.end(JSON.stringify({ error: { code: 'lead_not_requested' } }));
+    }
+    if (body.text === 'Жду ответа') {
+      res.statusCode = 504;
+      return res.end(JSON.stringify({ error: { code: 'consultant_timeout' } }));
+    }
+    const action = body.text === 'Отмените заявку' ? { type: 'lead_cancelled' } : undefined;
+    res.end(JSON.stringify({ answer: 'Можем продолжить.', session_id: 'service-session', action }));
+  }), t);
+  const { server } = await createApp({
+    PROJECT_API_URL: upstream + '/api', PROJECT_API_CONTRACT: 'extended', REVIEW_ACCESS_KEY: 'qa'
+  });
+  const { say, lead } = client(await serve(server, t));
+  assert.equal((await say('Отмените заявку', 'service-session')).data.action.type, 'lead_cancelled');
+  const conflict = await lead('service-session', '+70001234567');
+  assert.equal(conflict.res.status, 409);
+  assert.equal(conflict.data.error.code, 'lead_not_requested');
+  assert.equal((await say('Продолжим', 'service-session')).res.status, 200);
+  const timeout = await say('Жду ответа', 'service-session');
+  assert.equal(timeout.res.status, 504);
+  assert.equal(timeout.data.error.code, 'consultant_timeout');
+});

@@ -28,7 +28,7 @@ class Orchestrator:
             owner = self.repo.get_session_owner(session_id)
             if owner is None or owner["user_id"] != user_id or owner["status"] == "deleted":
                 raise LookupError("Session not found")
-            prior = self.repo.get_chat_response(user_id, request_id)
+            prior = self.repo.get_chat_response(user_id, request_id, text=user_text, session_id=session_id)
             if prior is not None:
                 return prior
             turn = TurnInput(
@@ -63,14 +63,10 @@ class Orchestrator:
             history = self.repo.get_history(session_id, self.history_limit)
             text = next((message["content"] for message in reversed(history) if message["role"] == "user"), "")
             turn = TurnInput(session_id, request_id, text, tuple(history), state)
+            contacts = Contacts(contacts.phone, contacts.fio or state.draft.fio, contacts.company or state.draft.company)
             card = build_lead(self.engine.llm, turn, contacts, self.logger)
             return self.repo.resolve_lead(user_id, session_id, request_id, card)
 
-    def reset_context(self, session_id: str, client_token: str | None = None) -> str:
+    def reset_context(self, session_id: str, client_token: str) -> str:
         self.logger.debug("[ORCHESTRATOR]: Orchestrator.reset_context")
-        owner = self.repo.get_session_owner(session_id)
-        if owner is None or owner["status"] == "deleted":
-            raise LookupError("Session not found")
-        if client_token is not None and self.repo.get_user(owner["user_id"])["client_token"] != client_token:
-            raise LookupError("Session not found")
-        return self.repo.create_session(owner["user_id"])
+        return self.repo.create_session(self.repo.owned_session(client_token, session_id))

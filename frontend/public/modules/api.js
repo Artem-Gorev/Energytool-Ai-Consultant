@@ -8,7 +8,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function request(path, { body, signal, timeout = 28000 } = {}) {
+export async function request(path, { body, signal, timeout = 10000 } = {}) {
   const response = await fetch('/api' + path, {
     method: body === undefined ? 'GET' : 'POST',
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout),
@@ -32,6 +32,7 @@ export const sessionUnavailable = error => error?.code === 'session_unavailable'
 export const chatError = error => {
   if (sessionUnavailable(error)) return 'Этот диалог больше недоступен. Начните новый, чтобы продолжить.';
   if (error?.code === 'text_too_long') return 'Сообщение слишком длинное. Сократите его и отправьте снова.';
+  if (error?.code === 'request_id_conflict') return 'Запрос уже использован. Отправьте сообщение заново.';
   if (error?.name === 'TimeoutError' || error?.status === 504) return 'Ответ не пришёл вовремя. Попробуйте ещё раз.';
   if (error?.status === 429) return 'Слишком много запросов. Повторите чуть позже.';
   return 'Не удалось получить ответ. Попробуйте ещё раз.';

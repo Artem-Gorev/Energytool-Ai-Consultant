@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from backend.agent.models import Contacts, DialogState, LeadCard, LeadSummary, TurnResult
+from backend.agent.models import Contacts, DialogState, LeadCard, LeadSummary, RequestConflict, TurnResult
 from backend.api.db_repository import DBRepository
 
 
@@ -48,3 +48,20 @@ class ChatPersistenceTests(unittest.TestCase):
         )
         self.assertEqual(chat["action"], {"type": "lead_created", "lead_id": lead["lead_id"]})
         self.assertEqual(len(self.repo.get_leads()), 1)
+
+    def test_chat_retry_must_match_text_and_dialog(self):
+        response = self.repo.save_turn(self.session, self.user, "Заявка", self.form, 5, "first")
+        other_session = self.repo.create_session(self.user, "other")
+        self.assertEqual(self.repo.get_chat_response(
+            self.user, "first", text="Заявка", conversation_id="conversation",
+        ), response)
+        for arguments in (
+            {"session_id": other_session, "text": "Заявка"},
+            {"conversation_id": "other", "text": "Заявка"},
+            {"session_id": self.session, "text": "Другой вопрос"},
+        ):
+            with self.subTest(arguments=arguments), self.assertRaises(RequestConflict):
+                self.repo.get_chat_response(self.user, "first", **arguments)
+        with self.assertRaises(RequestConflict):
+            self.repo.save_turn(other_session, self.user, "Заявка", self.form, 5, "first")
+        self.assertFalse(self.repo.chat_messages(other_session))

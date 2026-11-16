@@ -1,15 +1,42 @@
 services:
+  api:
+    build:
+      context: .
+      dockerfile: docker/backend.Dockerfile
+    environment:
+      DATA_DIR: /app/data
+      DB_PATH: /app/state/energy_bot.db
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      GIGACHAT_CREDENTIALS: ${GIGACHAT_CREDENTIALS:-}
+      GIGACHAT_CA_BUNDLE_FILE: ${GIGACHAT_CA_BUNDLE_FILE:-}
+      CLOUDFLARE_ACCOUNT_ID: ${CLOUDFLARE_ACCOUNT_ID:-}
+      CLOUDFLARE_API_TOKEN: ${CLOUDFLARE_API_TOKEN:-}
+      EMB_MODEL: ${EMB_MODEL:-}
+      PROJECT_API_REVIEW_TOKEN: ${PROJECT_API_REVIEW_TOKEN:-}
+      CONSULTANT_TURN_TIMEOUT_SECONDS: ${CONSULTANT_TURN_TIMEOUT_SECONDS:-7}
+    volumes:
+      - ./data:/app/data:ro
+      - api-state:/app/state
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
+      interval: 3s
+      timeout: 3s
+      retries: 5
+      start_period: 40s
   energytool:
     build: .
     ports:
       - "127.0.0.1:3000:3000"
     environment:
-      PROJECT_API_URL: ${PROJECT_API_URL:-}
-      PROJECT_API_CONTRACT: ${PROJECT_API_CONTRACT:-draft}
-      PROJECT_API_TIMEOUT_MS: ${PROJECT_API_TIMEOUT_MS:-25000}
+      PROJECT_API_URL: ${PROJECT_API_URL:-http://api:8000/api}
+      PROJECT_API_CONTRACT: ${PROJECT_API_CONTRACT:-extended}
+      PROJECT_API_TIMEOUT_MS: ${PROJECT_API_TIMEOUT_MS:-9000}
       PROJECT_API_REVIEW_TOKEN: ${PROJECT_API_REVIEW_TOKEN:-}
       REVIEW_ACCESS_KEY: ${REVIEW_ACCESS_KEY:-}
-    volumes:
-      - demo-data:/app/frontend/.local
+    depends_on:
+      api:
+        condition: service_healthy
 volumes:
-  demo-data:
+  api-state:

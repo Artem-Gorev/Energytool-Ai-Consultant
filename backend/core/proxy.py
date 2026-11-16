@@ -9,6 +9,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
+from contextvars import ContextVar
 from threading import Lock
 from uuid import uuid4
 from backend.core.config import env, number
@@ -18,6 +20,7 @@ CLOUDFLARE_BGE = "@cf/baai/bge-m3"
 CLOUDFLARE_QWEN = "@cf/qwen/qwen3-embedding-0.6b"
 GIGACHAT_OAUTH_URL = "https://ngw.devices.sberbank.ru:9443/api/v2/oauth"
 GIGACHAT_CHAT_URL = "https://api.giga.chat/v1/chat/completions"
+TURN_DEADLINE = ContextVar("turn_deadline", default=math.inf)
 
 
 class EmptyCompletion(ValueError):
@@ -30,6 +33,16 @@ class TruncatedCompletion(ValueError):
 
 class DeadlineExceeded(TimeoutError):
     pass
+
+
+@contextmanager
+def model_turn_budget():
+    seconds = number("CONSULTANT_TURN_TIMEOUT_SECONDS", 7.0, 0.1, 8.0, float)
+    token = TURN_DEADLINE.set(time.monotonic() + seconds)
+    try:
+        yield
+    finally:
+        TURN_DEADLINE.reset(token)
 
 
 class ModelProxy:
@@ -67,8 +80,6 @@ class ModelProxy:
         if self.embedding_model.startswith("@cf/"):
             if not re.fullmatch(r"[0-9a-fA-F]{32}", self.cloudflare_account) or not self.cloudflare_token:
                 raise RuntimeError("Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN for Workers AI")
-        elif not all((self.base_url, self.api_key)):
-            raise RuntimeError("Set EMB_MODEL to a Workers AI model or configure the platform embedding proxy")
 
     def request(self, route: str, payload: dict, *, timeout: float = 45, attempts: int = 2,
                 key: str | None = None) -> dict:
@@ -94,20 +105,29 @@ class ModelProxy:
         self, request: urllib.request.Request, *, timeout: float, attempts: int,
         context: ssl.SSLContext | None = None,
     ) -> dict:
+        turn_deadline = TURN_DEADLINE.get()
+        deadline = min(self.deadline, turn_deadline)
+        attempts = 1 if math.isfinite(turn_deadline) else attempts
         for attempt in range(attempts):
-            remaining = self.deadline - time.monotonic()
+            remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise DeadlineExceeded("Submission time budget exhausted")
+                raise DeadlineExceeded("Model time budget exhausted")
             try:
                 with urllib.request.urlopen(request, timeout=min(timeout, remaining), context=context) as response:
-                    return json.load(response)
+                    payload = json.load(response)
+                    if time.monotonic() >= deadline:
+                        raise DeadlineExceeded("Model time budget exhausted")
+                    return payload
             except urllib.error.HTTPError as error:
                 if attempt == attempts - 1 or (error.code != 429 and not 500 <= error.code < 600):
                     raise
             except (OSError, http.client.HTTPException) as error:
+                deadline_timeout = isinstance(error, TimeoutError) and remaining <= timeout
+                if deadline_timeout or time.monotonic() >= deadline or isinstance(error, DeadlineExceeded):
+                    raise DeadlineExceeded("Model time budget exhausted") from error
                 if attempt == attempts - 1:
                     raise urllib.error.URLError(error) from error
-            time.sleep(min(0.5, max(0.0, self.deadline - time.monotonic())))
+            time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
 
     def _gigachat_access_token(self, context: ssl.SSLContext, *, rejected_token: str | None = None) -> str:
         with self._gigachat_lock:

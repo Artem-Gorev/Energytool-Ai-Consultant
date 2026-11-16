@@ -14,7 +14,9 @@ const prompts = [
 ];
 const formatTime = new Intl.DateTimeFormat('ru', { hour: '2-digit', minute: '2-digit' });
 const number = new Intl.NumberFormat('ru', { maximumFractionDigits: 2 });
-const newId = () => crypto.randomUUID();
+const newId = () => typeof crypto.randomUUID === 'function'
+  ? crypto.randomUUID()
+  : Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join('');
 const rawTime = ms => Number.isFinite(ms) && ms >= 0 ? (ms >= 1000 ? number.format(ms / 1000) + ' с' : number.format(ms) + ' мс') : null;
 const focusWithoutScroll = el => el?.focus({ preventScroll: true });
 const desktopEnter = matchMedia('(min-width: 641px) and (pointer: fine)');
@@ -426,6 +428,7 @@ export function mountAssistant(dialog, launcher) {
         li.append(link);
       } else li.append(element('span', '', source.title));
       if (source.section) li.append(element('span', 'source-detail', source.section));
+      if (source.excerpt) li.append(element('blockquote', 'source-detail', source.excerpt));
       if (Number.isFinite(source.score) && source.score >= 0 && source.score <= 1) li.append(element('span', 'source-detail', 'Релевантность: ' + number.format(source.score) + ' / 1'));
       list.append(li);
     }
@@ -471,6 +474,10 @@ export function mountAssistant(dialog, launcher) {
   function responseAction(action, body) {
     if (action?.type === 'lead_created' && typeof action.lead_id === 'string' && action.lead_id) {
       confirmLead(action.lead_id);
+    } else if (action?.type === 'lead_cancelled') {
+      removeOffer();
+      leadForm?.element.remove();
+      leadForm = null;
     } else if (action?.type === 'offer_lead' && !leadForm && !leadSaved) {
       removeOffer();
       offer = element('button', 'offer-button', 'Оставить заявку');
@@ -566,7 +573,9 @@ export function mountAssistant(dialog, launcher) {
       const info = element('p', '', chatError(error));
       info.insertAdjacentHTML('afterbegin', icon('error', 18));
       const tooLong = error?.code === 'text_too_long';
-      const recover = element('button', 'text-button', turn.sessionUnavailable ? 'Начать новый диалог' : tooLong ? 'Сократить сообщение' : 'Повторить');
+      const conflict = error?.code === 'request_id_conflict';
+      const recover = element('button', 'text-button', turn.sessionUnavailable
+        ? 'Начать новый диалог' : tooLong ? 'Сократить сообщение' : conflict ? 'Исправить отправку' : 'Повторить');
       recover.type = 'button';
       recover.addEventListener('click', () => {
         if (pending) return;
@@ -577,7 +586,7 @@ export function mountAssistant(dialog, launcher) {
           updateComposer();
           focusWithoutScroll(input);
           announce('Начат новый диалог');
-        } else if (tooLong) {
+        } else if (tooLong || conflict) {
           if (!input.value) input.value = turn.text;
           turn.row.remove();
           errorRow.remove();
@@ -697,7 +706,14 @@ export function mountAssistant(dialog, launcher) {
       } else throw new Error('bad response');
     } catch (error) {
       if (!isCurrent()) return;
-      if (error?.code === 'phone_invalid') {
+      if (error?.code === 'lead_not_requested') {
+        responseAction({ type: 'lead_cancelled' });
+        history.refresh();
+        if (historyPanel.hidden) {
+          focusWithoutScroll(input);
+          announce('Форма заявки уже закрыта. Можете продолжить диалог.');
+        }
+      } else if (error?.code === 'phone_invalid') {
         lead.needsRetry = false;
         focusPhone = true;
       } else {
