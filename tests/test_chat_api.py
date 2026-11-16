@@ -74,8 +74,9 @@ class ChatAPITests(unittest.TestCase):
             for route in routes:
                 self.assertEqual(self.client.get(route).status_code, 401)
         with patch.dict(os.environ, PROJECT_API_REVIEW_TOKEN="test-review"):
+            headers = {"Authorization": "Bearer test-review"}
             for route in routes:
-                self.assertEqual(self.client.get(route, headers={"Authorization": "Bearer test-review"}).status_code, 200)
+                self.assertEqual(self.client.get(route, headers=headers).status_code, 200)
         self.assertEqual(self.client.post("/api/new-dialog", json={"session_id": self.session_id}).status_code, 422)
         self.assertEqual(self.post("new-dialog", client_token="another-client").status_code, 404)
         new_dialog = self.post("new-dialog").json()["session_id"]

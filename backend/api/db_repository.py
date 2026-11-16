@@ -296,7 +296,10 @@ class DBRepository:
             ).fetchone()
             if conversation is None or conversation["session_id"] != row["session_id"]:
                 raise RequestConflict("request_id_conflict")
-        if (session_id is not None and session_id != row["session_id"]) or (text is not None and text != row["user_text"]):
+        if (
+            (session_id is not None and session_id != row["session_id"])
+            or (text is not None and text != row["user_text"])
+        ):
             raise RequestConflict("request_id_conflict")
         self.require_active(conn, row["session_id"], user_id)
         return json.loads(row["response"])
